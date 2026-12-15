@@ -329,6 +329,18 @@ export default function CRM({
       return;
     }
 
+    const invalidItems = draftItems.filter(item =>
+      !item.name?.trim() ||
+      !Number.isInteger(Number(item.qty)) || Number(item.qty) <= 0 ||
+      !Number.isFinite(Number(item.priceBuy)) || Number(item.priceBuy) < 0 ||
+      !Number.isFinite(Number(item.priceSell)) || Number(item.priceSell) < 0 ||
+      !item.category?.trim()
+    );
+    if (invalidItems.length > 0) {
+      alert(`Проверьте ${invalidItems.length} позиций: нужны название, категория, целое количество больше нуля и корректные цены не меньше нуля. Импорт не выполнен.`);
+      return;
+    }
+
     const missingBarcodes = draftItems.filter(item => !item.barcode?.trim());
     if (missingBarcodes.length > 0) {
       alert(`У ${missingBarcodes.length} позиций отсутствует штрихкод. Нажмите «Сгенерировать пустые ШК» или заполните код вручную перед импортом.`);

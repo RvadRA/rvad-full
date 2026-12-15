@@ -1889,7 +1889,7 @@ export default function App() {
     try {
       await storefrontApi.cancelOrder(order.id, reason);
       setOrdersList(prev => prev.map(item => item.id === order.id
-        ? { ...item, status: 'cancelled' as Order['status'], stockRequestStatus: item.requiresStockCheck ? 'REJECTED' : item.stockRequestStatus }
+        ? { ...item, status: 'cancelled' as Order['status'], stockRequestStatus: item.requiresStockCheck ? 'CANCELLED' : item.stockRequestStatus }
         : item));
       addToast('Заказ отменён. История и остатки обновлены.', 'success');
     } catch (error: any) {

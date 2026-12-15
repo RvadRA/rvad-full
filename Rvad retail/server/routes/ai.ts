@@ -518,14 +518,22 @@ function parseCsvHeuristically(csvContent: string, existingProducts: any[]): any
 router.post('/parse-invoice', requireAuth(), async (req, res) => {
   try {
     const { fileName, mimeType, fileData, existingProducts = [] } = req.body;
-    if (!fileData) {
+    if (typeof fileData !== 'string' || !fileData.trim()) {
       return res.status(400).json({ error: "Данные файла отсутствуют." });
     }
+    if (typeof fileName !== 'string' || !fileName.trim() || typeof mimeType !== 'string') {
+      return res.status(400).json({ error: "Не удалось определить имя или формат файла." });
+    }
+    if (!Array.isArray(existingProducts)) {
+      return res.status(400).json({ error: "Некорректный список товаров для сопоставления." });
+    }
 
-    const isExcel = mimeType.includes("spreadsheetml") || 
-                    mimeType.includes("excel") || 
-                    fileName.endsWith(".xlsx") || 
-                    fileName.endsWith(".xls");
+    const normalizedFileName = fileName.toLowerCase();
+    const normalizedMimeType = mimeType.toLowerCase();
+    const isExcel = normalizedMimeType.includes("spreadsheetml") ||
+                    normalizedMimeType.includes("excel") ||
+                    normalizedFileName.endsWith(".xlsx") ||
+                    normalizedFileName.endsWith(".xls");
 
     if (!ai) {
       if (isExcel) {
@@ -540,10 +548,9 @@ router.post('/parse-invoice', requireAuth(), async (req, res) => {
         const items = parseCsvHeuristically(extractedText, existingProducts);
         return res.json({ items });
       } else {
-        const items = [
-          { name: `Товар из файла ${fileName} (Оффлайн режим)`, barcode: "460" + Math.floor(1000000000 + Math.random() * 9000000000), qty: 10, priceBuy: 100, category: "Прочее", isNew: true }
-        ];
-        return res.json({ items });
+        return res.status(503).json({
+          error: "ИИ-распознавание изображений и PDF сейчас недоступно: GEMINI_API_KEY не настроен. Демонстрационные товары не создавались."
+        });
       }
     }
 

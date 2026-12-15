@@ -338,7 +338,7 @@ router.post('/', requireCustomerAuth, async (req: any, res) => {
         const chatId = customerList[0]?.telegramChatId;
         if (chatId) {
           void sendTelegramMessage(CLIENT_BOT_TOKEN, Number(chatId),
-            `📝 <b>Заявка принята на проверку наличия</b>\\n\\nНомер: <code>${result.orderId}</code>\\nМы уточним наличие товаров и свяжемся с вами. Оплата и списание со склада пока не выполнялись.`);
+            `📝 <b>Заявка принята!</b>\n\nНомер: <code>${result.orderId}</code>\nМы проверим наличие товаров и свяжемся с вами для подтверждения заказа. Пока заказ не подтверждён, оплачивать его не нужно.`);
         }
       }
       return res.status(202).json({ success: true, ...result, status: 'PENDING', requiresStockCheck: true, message: 'Заявка отправлена администратору для проверки наличия.' });
@@ -389,7 +389,7 @@ router.patch('/admin/stock-requests/:id', requireAuth([UserRole.OWNER, UserRole.
         const statusText = status === 'CONFIRMED'
           ? 'Администратор подтвердил наличие. Магазин свяжется с вами для завершения заказа.'
           : 'К сожалению, администратор подтвердил, что товара сейчас нет в наличии. Магазин свяжется с вами.';
-        void sendTelegramMessage(clientBotToken, Number(chatId), `🔔 <b>Обновление по заявке ${request.id}</b>\\n\\n${statusText}`);
+        void sendTelegramMessage(clientBotToken, Number(chatId), `🔔 <b>Обновление по заявке ${request.id}</b>\n\n${statusText}`);
       }
     }
     return res.json(request);

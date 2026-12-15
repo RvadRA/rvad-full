@@ -647,7 +647,7 @@ ${JSON.stringify(existingProducts, null, 2)}
       };
 
       const prompt = `Вы — профессиональный бухгалтерский ИИ-ассистент с навыками компьютерного зрения (Vision OCR).
-Перед вами фотография/скан или PDF-файл накладной поставщика. Распознайте все позиции в табличной части документа.
+Перед вами фотография/скан или PDF-файл накладной поставщика. Определите название поставщика по шапке документа (не путайте с покупателем/получателем); если определить нельзя, верните null. Распознайте позиции только одной накладной и не смешивайте документы с разными датами или номерами.
 У нас в системе на данный момент зарегистрированы следующие товары:
 ${JSON.stringify(existingProducts, null, 2)}
 
@@ -665,7 +665,9 @@ ${JSON.stringify(existingProducts, null, 2)}
           contents: [imagePart, prompt],
         });
 
-        parsedItems = extractJsonArray(response.text || "");
+        const invoicePayload = extractInvoicePayload(response.text || "");
+        parsedItems = invoicePayload.items;
+        detectedSupplierName = invoicePayload.supplierName;
       } catch (err: any) {
         console.warn("Gemini Image vision OCR failed, falling back to local mock placeholder:", err.message);
         return res.status(502).json({ error: "Gemini не смог распознать файл. Демонстрационные товары не создавались. Проверьте доступность ИИ и повторите загрузку." });

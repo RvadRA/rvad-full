@@ -243,6 +243,7 @@ export async function handleInternalBotUpdate(token: string, message: any) {
       const latestSales = await db.select().from(saleTransactions)
         .orderBy(desc(saleTransactions.timestamp));
       const stockRequests = await db.select().from(storefrontStockRequests)
+        .where(eq(storefrontStockRequests.status, 'PENDING'))
         .orderBy(desc(storefrontStockRequests.createdAt));
       
       console.log(`[Internal Bot] Total sales in DB: ${latestSales.length}`);
@@ -264,7 +265,7 @@ export async function handleInternalBotUpdate(token: string, message: any) {
 
       if (stockRequests.length > 0) {
         const pendingCount = stockRequests.filter(request => request.status === 'PENDING').length;
-        await sendTelegramMessage(token, chatId, `📋 <b>Заявки с сайта (${stockRequests.length}); ожидают проверки: ${pendingCount}</b>`);
+        await sendTelegramMessage(token, chatId, `📋 <b>Новые заявки с сайта: ${stockRequests.length}</b>`);
         for (const request of stockRequests.slice(0, 10)) {
           const requestItems = (request.items || []).map((item: any) => `• ${item.productName} — ${item.quantity} шт. (остаток: ${item.stockAtRequest})`).join('\n');
           const requestText = `🧾 <b>Заявка:</b> <code>${request.id}</code>\n` +
@@ -275,7 +276,7 @@ export async function handleInternalBotUpdate(token: string, message: any) {
             (request.deliveryAddress ? `📍 <b>Адрес:</b> ${request.deliveryAddress}\n` : '') +
             `🛒 <b>Товары:</b>\n${requestItems}\n` +
             (request.comment ? `💬 <b>Комментарий:</b> ${request.comment}\n` : '') +
-            `\n${request.status === 'PENDING' ? 'Проверьте фактическое наличие и обновите заявку в панели управления.' : request.status === 'CONFIRMED' ? 'Наличие подтверждено. Оформите продажу через POS после актуализации остатков.' : 'Заявка отклонена.'}`;
+            `\n${'Проверьте фактическое наличие и обработайте заявку в панели управления.'}`;
           await sendTelegramMessage(token, chatId, requestText);
         }
       }

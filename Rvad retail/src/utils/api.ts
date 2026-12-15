@@ -100,7 +100,7 @@ export const api = {
   },
 
   products: {
-    importCatalog(file: File): Promise<{ success: boolean; rowsRead: number; suppliersCreated: number; productsCreated: number; productsUpdated: number; category: string; markupPercent: number; stockAdded: number; note: string }> {
+    importCatalog(file: File): Promise<{ success: boolean; rowsRead: number; suppliersCreated: number; productsCreated: number; productsUpdated: number; categoriesCreated: number; categories: string[]; markupPercent: number; stockAdded: number; note: string }> {
       const form = new FormData();
       form.append('file', file);
       return apiRequest('/api/products/import-catalog', { method: 'POST', body: form });

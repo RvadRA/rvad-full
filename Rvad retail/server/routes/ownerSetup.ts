@@ -63,7 +63,7 @@ router.post('/owner', async (req, res) => {
   const pin = typeof req.body?.pin === 'string' ? req.body.pin : '';
   if (name.length < 2 || name.length > 100) return res.status(400).json({ error: 'Имя должно содержать от 2 до 100 символов.' });
   if (phone.length < 5 || phone.length > 30) return res.status(400).json({ error: 'Укажите корректный номер телефона.' });
-  if (!/^\\d{4}$/.test(pin)) return res.status(400).json({ error: 'ПИН-код должен состоять ровно из 4 цифр.' });
+  if (!/^\d{4}$/.test(pin)) return res.status(400).json({ error: 'ПИН-код должен состоять ровно из 4 цифр.' });
 
   try {
     const pinHash = await bcrypt.hash(pin, 12);

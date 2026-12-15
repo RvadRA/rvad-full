@@ -1220,12 +1220,20 @@ export default function App() {
       setCart([]);
       setPaymentMethod('CASH');
       setActiveTab('success');
-      addToast(`Заказ ${result.orderId} успешно оформлен!`, 'success', result.orderId);
+      addToast(
+        result.requiresStockCheck
+          ? `Заявка ${result.orderId} отправлена администратору на проверку наличия.`
+          : `Заказ ${result.orderId} успешно оформлен!`,
+        'success',
+        result.orderId
+      );
 
       const timestamp = new Date().toLocaleTimeString('ru-RU');
       setSystemLogs(prev => [
-        `[${timestamp}] [ORDER] Заказ ${result.orderId} создан в базе Rvad retail. Сумма: ${formatPrice(result.finalPrice)}`,
-        `[${timestamp}] [STOCK] Списание товаров со склада выполнено автоматически.`,
+        `[${timestamp}] [ORDER] ${result.requiresStockCheck ? 'Заявка на проверку наличия' : 'Заказ'} ${result.orderId} сохранена. Сумма: ${formatPrice(result.finalPrice)}`,
+        result.requiresStockCheck
+          ? `[${timestamp}] [STOCK] Списание не выполнялось. Ожидается проверка администратором.`
+          : `[${timestamp}] [STOCK] Списание товаров со склада выполнено автоматически.`,
         ...prev,
       ]);
     } catch (err: any) {
@@ -2560,7 +2568,7 @@ export default function App() {
       <div>
         <h2 className={`text-3xl font-black tracking-tight mb-3 ${t.textClass}`}>Заявка принята!</h2>
         <p className={`font-semibold text-sm leading-relaxed ${t.mutedTextClass}`}>
-          Ваш заказ успешно отправлен на склад комплектации. Отслеживание доступно в личном кабинете.
+          {ordersList[0]?.id === orderNumber && (ordersList[0] as any)?.requiresStockCheck ? 'Заявка отправлена администратору. Он проверит фактическое наличие товара и свяжется с вами. Оплата и списание со склада пока не выполнялись.' : 'Ваш заказ успешно отправлен на склад комплектации. Отслеживание доступно в личном кабинете.'}
         </p>
       </div>
       <div className={`rounded-3xl w-full p-6 shadow-sm border ${t.cardClass}`}>

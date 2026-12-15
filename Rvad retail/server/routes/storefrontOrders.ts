@@ -397,8 +397,44 @@ router.get('/', requireCustomerAuth, async (req: any, res) => {
       .from(saleTransactions)
       .where(eq(saleTransactions.customerId, customerId))
       .orderBy(desc(saleTransactions.timestamp));
+    const stockRequests = await db
+      .select()
+      .from(storefrontStockRequests)
+      .where(eq(storefrontStockRequests.customerId, customerId))
+      .orderBy(desc(storefrontStockRequests.createdAt));
 
-    return res.json(orders);
+    const mappedRequests = stockRequests.map(request => ({
+      id: request.id,
+      timestamp: request.createdAt,
+      cashierName: 'Storefront: ' + request.customerName,
+      items: request.items.map(item => ({
+        productId: item.productId,
+        productName: item.productName,
+        quantity: item.quantity,
+        priceSell: item.priceSell,
+        priceBuy: 0,
+        discountPercent: 0,
+      })),
+      totalPriceBuy: 0,
+      totalBeforeDiscount: request.totalPrice,
+      totalDiscount: 0,
+      finalPrice: request.totalPrice,
+      paymentMethod: request.paymentMethod,
+      paidCash: 0,
+      paidCard: 0,
+      paidDebt: 0,
+      customerId: request.customerId,
+      status: request.status === 'REJECTED' ? 'cancelled' : 'processing',
+      orderType: request.orderType,
+      deliveryAddress: request.deliveryAddress,
+      comment: request.comment,
+      requiresStockCheck: true,
+      stockRequestStatus: request.status,
+      adminNote: request.adminNote,
+    }));
+    return res.json([...orders, ...mappedRequests].sort((a: any, b: any) =>
+      new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime()
+    ));
   } catch (error: any) {
     console.error('[storefrontOrders] GET history error:', error.message);
     return res.status(500).json({ error: error.message });

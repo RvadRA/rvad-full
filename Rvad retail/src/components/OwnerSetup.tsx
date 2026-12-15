@@ -1,9 +1,9 @@
-import React, { FormEvent, useState } from 'react';
+import React, { useState } from 'react';
+import type { FormEvent } from 'react';
 import { ShieldCheck, Loader2, AlertTriangle } from 'lucide-react';
 import { api } from '../utils/api';
 import { Employee } from '../types';
 
-type SetupStatus = { setupRequired: boolean; setupConfigured: boolean };
 type SetupResult = { token: string; employee: Employee };
 
 interface OwnerSetupProps {
@@ -28,7 +28,7 @@ export default function OwnerSetup({ setupConfigured, onComplete }: OwnerSetupPr
       setError('ПИН-коды не совпадают.');
       return;
     }
-    if (!/^\\d{4}$/.test(pin)) {
+    if (!/^\d{4}$/.test(pin)) {
       setError('ПИН-код должен состоять ровно из 4 цифр.');
       return;
     }
@@ -82,13 +82,13 @@ export default function OwnerSetup({ setupConfigured, onComplete }: OwnerSetupPr
             </div>
             <div>
               <label className="mb-1.5 block text-xs font-bold uppercase tracking-wide text-slate-400">ПИН-код (4 цифры)</label>
-              <input value={pin} onChange={e => setPin(e.target.value.replace(/\\D/g, '').slice(0, 4))} required
+              <input value={pin} onChange={e => setPin(e.target.value.replace(/\D/g, '').slice(0, 4))} required
                 inputMode="numeric" type="password" autoComplete="new-password" maxLength={4}
                 className="w-full rounded-xl border border-slate-700 bg-[#0F1115] px-4 py-3 text-white outline-none focus:border-sky-500" placeholder="••••" />
             </div>
             <div>
               <label className="mb-1.5 block text-xs font-bold uppercase tracking-wide text-slate-400">Повторите ПИН-код</label>
-              <input value={confirmPin} onChange={e => setConfirmPin(e.target.value.replace(/\\D/g, '').slice(0, 4))} required
+              <input value={confirmPin} onChange={e => setConfirmPin(e.target.value.replace(/\D/g, '').slice(0, 4))} required
                 inputMode="numeric" type="password" autoComplete="new-password" maxLength={4}
                 className="w-full rounded-xl border border-slate-700 bg-[#0F1115] px-4 py-3 text-white outline-none focus:border-sky-500" placeholder="••••" />
             </div>

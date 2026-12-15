@@ -342,10 +342,10 @@ export const api = {
     barcode(code: string): Promise<any> {
       return apiRequest<any>(`/api/barcode?code=${encodeURIComponent(code)}`);
     },
-    parseInvoice(fileName: string, mimeType: string, fileData: string, existingProducts: any[]): Promise<{ items: any[]; supplierName?: string | null }> {
+    parseInvoice(fileName: string, mimeType: string, fileData: string, existingProducts: any[], existingCategories: string[] = []): Promise<{ items: any[]; supplierName?: string | null }> {
       return apiRequest<{ items: any[]; supplierName?: string | null }>('/api/parse-invoice', {
         method: 'POST',
-        body: JSON.stringify({ fileName, mimeType, fileData, existingProducts })
+        body: JSON.stringify({ fileName, mimeType, fileData, existingProducts, existingCategories })
       });
     },
     forecast(sales: SaleTransaction[], products: Product[], ownerChatId?: string, isAuto?: boolean): Promise<any> {

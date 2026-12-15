@@ -292,7 +292,8 @@ export default function CRM({
         file.name,
         file.type || 'application/octet-stream',
         fileData,
-        existingProductsPayload
+        existingProductsPayload,
+        categories.map(category => category.name)
       );
       if (parsedData && parsedData.items && parsedData.items.length > 0) {
         // Double check existences again vs latest state
@@ -336,9 +337,7 @@ export default function CRM({
           } else {
             setInvoiceSupplierNeedsSelection(true);
             setProcureSupplierId('');
-            setSupName(''); setSupCompany(detectedSupplier); setSupPhone(''); setEditingSupplier(null);
-            setActiveSubTab('suppliers'); setShowSupModal(true);
-            setImportFeedback(`Поставщик «${detectedSupplier}» не найден. Проверьте данные и добавьте его в базу; импорт пока не проводится.`);
+            setImportFeedback(`Поставщик «${detectedSupplier}» не найден. Выберите существующего поставщика или создайте нового ниже.`);
           }
         } else {
           setInvoiceSupplierName('');
@@ -381,6 +380,39 @@ export default function CRM({
       return;
     }
     const verifiedSupplierId = verifiedSupplier.id;
+
+    // Refresh the product catalog before any writes to catch stale/duplicate barcodes.
+    let latestProducts: Product[];
+    try {
+      latestProducts = await api.products.list();
+    } catch (error: any) {
+      alert(`Не удалось проверить существующие товары: ${error.message || error}. Накладная не проведена.`);
+      return;
+    }
+    const normalizedForMatch = (value: string) => value.toLocaleLowerCase('ru').replace(/[ё]/g, 'е').replace(/[^\\p{L}\\p{N}]+/gu, ' ').trim();
+    const reservedCodes = new Set(latestProducts.map(product => product.barcode).filter(Boolean));
+    let barcodeConflict = '';
+    const checkedDraftItems = draftItems.map(item => {
+      const currentCode = item.barcode?.trim() || '';
+      const owner = currentCode ? latestProducts.find(product => product.barcode === currentCode) : undefined;
+      if (owner && normalizedForMatch(owner.name) !== normalizedForMatch(item.name)) {
+        if (currentCode.startsWith('200')) {
+          const replacementCode = createUniqueDraftBarcode(reservedCodes);
+          return { ...item, barcode: replacementCode, isNew: true };
+        }
+        barcodeConflict = `Штрихкод ${currentCode} уже принадлежит товару «${owner.name}», а не «${item.name}». Проверьте код в предварительном списке.`;
+      }
+      return item;
+    });
+    if (barcodeConflict) {
+      alert(barcodeConflict + ' Накладная не проведена.');
+      return;
+    }
+    if (checkedDraftItems.some((item, index) => item.barcode !== draftItems[index].barcode)) {
+      setDraftItems(checkedDraftItems);
+      alert('Обнаружены повторно использованные внутренние штрихкоды. Они заменены новыми. Проверьте список и нажмите «Провести накладную» ещё раз.');
+      return;
+    }
 
     const normalizeName = (value: string) => value
       .toLocaleLowerCase('ru')
@@ -455,7 +487,7 @@ export default function CRM({
         }
 
         const normalizedItemName = normalizeName(item.name);
-        const matched = products.find(p =>
+        const matched = latestProducts.find(p =>
           (barcodeToUse && p.barcode === barcodeToUse) ||
           normalizeName(p.name) === normalizedItemName
         );
@@ -535,7 +567,7 @@ export default function CRM({
       setSelectedTemplate('NONE');
     } catch (err: any) {
       console.error("Batch import error:", err);
-      alert(`Ошибка при импорте партии: ${err.message || err}`);
+      alert(`Импорт остановлен: ${err.message || err}\\n\\nУспело обработаться позиций: ${itemsProcessedCount}; новых товаров создано: ${newProductsRegistered}. Часть операций могла сохраниться. Не запускайте накладную повторно вслепую: обновите товары и проверьте историю поставщика.`);
     } finally {
       setIsParsing(false);
       setImportFeedback('');
@@ -605,7 +637,7 @@ export default function CRM({
         const refreshedSuppliers = await api.suppliers.list();
         const normalizeSupplier = (value: string) => value.toLocaleLowerCase('ru').replace(/[ё]/g, 'е').replace(/[^\\p{L}\\p{N}]+/gu, ' ').trim();
         const createdSupplier = refreshedSuppliers.find(s => normalizeSupplier(s.company || '') === normalizeSupplier(supCompany) || normalizeSupplier(s.name || '') === normalizeSupplier(supCompany));
-        if (createdSupplier) { setProcureSupplierId(createdSupplier.id); setImportFeedback(`Поставщик «${createdSupplier.company || createdSupplier.name}» добавлен и выбран.`); }
+        if (createdSupplier) { setProcureSupplierId(createdSupplier.id); setInvoiceSupplierNeedsSelection(false); setImportFeedback(`Поставщик «${createdSupplier.company || createdSupplier.name}» добавлен и выбран.`); }
       }
     }
     setSupName('');
@@ -1359,6 +1391,47 @@ export default function CRM({
               </div>
               {catalogImportResult && <p className="text-[10px] text-emerald-200">{catalogImportResult}</p>}
             </div>
+
+            {draftItems.length > 0 && (
+              <div className="rounded-xl border border-amber-500/40 bg-amber-500/5 p-3 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <p className="text-xs font-bold text-white">Поставщик из накладной</p>
+                    <p className="text-[10px] text-slate-400">Распознанная организация: {invoiceSupplierName || 'не определена'}</p>
+                  </div>
+                  <span className={invoiceSupplierNeedsSelection || !procureSupplierId ? "text-amber-300 text-[10px] font-bold" : "text-emerald-300 text-[10px] font-bold"}>
+                    {invoiceSupplierNeedsSelection || !procureSupplierId ? 'Требуется выбор' : 'Поставщик выбран'}
+                  </span>
+                </div>
+                <select
+                  value={procureSupplierId}
+                  onChange={(event) => {
+                    setProcureSupplierId(event.target.value);
+                    setInvoiceSupplierNeedsSelection(!event.target.value);
+                  }}
+                  className="w-full bg-[#1C1E26] border border-slate-700 rounded-lg p-2 text-xs text-white"
+                >
+                  <option value="">Выберите поставщика…</option>
+                  {suppliers.map(supplier => <option key={supplier.id} value={supplier.id}>{supplier.company || supplier.name}</option>)}
+                </select>
+                {invoiceSupplierName && !suppliers.some(s => (s.company || '').trim().toLocaleLowerCase('ru') === invoiceSupplierName.trim().toLocaleLowerCase('ru') || s.name.trim().toLocaleLowerCase('ru') === invoiceSupplierName.trim().toLocaleLowerCase('ru')) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSupName(invoiceSupplierName);
+                      setSupCompany(invoiceSupplierName);
+                      setSupPhone('');
+                      setEditingSupplier(null);
+                      setShowSupModal(true);
+                    }}
+                    className="px-3 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold"
+                  >
+                    Добавить распознанного поставщика
+                  </button>
+                )}
+                <p className="text-[10px] text-slate-400">Проведение накладной заблокировано, пока не выбран реальный поставщик из базы.</p>
+              </div>
+            )}
 
             {/* Real File Upload & Visual Drag and Drop Area */}
             <div className="space-y-3">

@@ -525,6 +525,9 @@ export default function App() {
           date: new Date(o.timestamp).toLocaleString('ru-RU'),
           status: (o.status || 'processing') as Order['status'],
           total: o.finalPrice,
+          requiresStockCheck: Boolean(o.requiresStockCheck),
+          stockRequestStatus: o.stockRequestStatus,
+          adminNote: o.adminNote,
           cashierName: o.cashierName || '',
           orderType: o.orderType || o.order_type,
           deliveryAddress: o.deliveryAddress || o.delivery_address,
@@ -1206,6 +1209,8 @@ export default function App() {
         date: 'Сегодня, ' + new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }),
         status: 'processing',
         total: result.finalPrice,
+        requiresStockCheck: Boolean(result.requiresStockCheck),
+        stockRequestStatus: result.requiresStockCheck ? 'PENDING' : undefined,
         cashierName: 'Storefront: ' + (currentUser?.name || ''),
         paymentMethod: paymentMethod,
         items: cart.map(item => ({

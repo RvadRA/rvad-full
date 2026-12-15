@@ -501,7 +501,7 @@ function parseCsvHeuristically(csvContent: string, existingProducts: any[]): any
 
       items.push({
         name,
-        barcode: match ? match.barcode : "460" + Math.floor(1000000000 + Math.random() * 9000000000),
+        barcode: match ? match.barcode : "",
         qty,
         priceBuy,
         category: match ? match.category : "Прочее",
@@ -510,17 +510,7 @@ function parseCsvHeuristically(csvContent: string, existingProducts: any[]): any
     }
   }
 
-  if (items.length === 0) {
-    items.push({
-      name: "Товар из файла (не удалось автоматически распознать строки)",
-      barcode: "460" + Math.floor(1000000000 + Math.random() * 9000000000),
-      qty: 1,
-      priceBuy: 100,
-      category: "Прочее",
-      isNew: true
-    });
-  }
-
+  // Never invent a placeholder product when the spreadsheet cannot be parsed.
   return items;
 }
 

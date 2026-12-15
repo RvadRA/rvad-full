@@ -114,7 +114,7 @@ export default function CRM({
 
   const handleCatalogImport = async (file?: File) => {
     if (!file) return;
-    if (!/\\.xlsx?$/i.test(file.name)) { setCatalogImportResult('Выберите файл .xls или .xlsx.'); return; }
+    if (!/\.xlsx?$/i.test(file.name)) { setCatalogImportResult('Выберите файл .xls или .xlsx.'); return; }
     const confirmed = window.confirm('Импортировать каталог из файла «' + file.name + '»? Будут созданы отсутствующие поставщики и товары. Цена продажи рассчитывается как закупочная +25%. Исторические количества не будут добавлены на склад.');
     if (!confirmed) { if (catalogFileInputRef.current) catalogFileInputRef.current.value = ''; return; }
     setIsCatalogImporting(true);

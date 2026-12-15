@@ -17,7 +17,7 @@ import {
   securityAuditLogs,
   debtPayments,
 } from '../db/schema';
-import { eq, desc } from 'drizzle-orm';
+import { and, desc, eq, gte, sql } from 'drizzle-orm';
 import jwt from 'jsonwebtoken';
 
 const router = Router();
@@ -71,6 +71,35 @@ router.post('/', requireCustomerAuth, async (req: any, res) => {
   if (!items || !Array.isArray(items) || items.length === 0) {
     return res.status(400).json({ error: 'Корзина пуста.' });
   }
+  if (!['delivery', 'pickup'].includes(orderType)) {
+    return res.status(400).json({ error: 'Некорректный тип получения заказа.' });
+  }
+  if (!['CASH', 'CARD', 'DEBT'].includes(paymentMethod)) {
+    return res.status(400).json({ error: 'Некорректный способ оплаты.' });
+  }
+  if (orderType === 'delivery' && (typeof deliveryAddress !== 'string' || !deliveryAddress.trim())) {
+    return res.status(400).json({ error: 'Укажите адрес доставки.' });
+  }
+
+  // Merge duplicate product rows and validate quantities before touching inventory.
+  const quantityByProduct = new Map<string, number>();
+  for (const item of items) {
+    if (
+      !item ||
+      typeof item.productId !== 'string' ||
+      !item.productId.trim() ||
+      !Number.isSafeInteger(item.quantity) ||
+      item.quantity < 1
+    ) {
+      return res.status(400).json({ error: 'В корзине есть товар с некорректным количеством.' });
+    }
+    const combined = (quantityByProduct.get(item.productId) || 0) + item.quantity;
+    if (!Number.isSafeInteger(combined)) {
+      return res.status(400).json({ error: 'Слишком большое количество товара.' });
+    }
+    quantityByProduct.set(item.productId, combined);
+  }
+  const normalizedItems = Array.from(quantityByProduct, ([productId, quantity]) => ({ productId, quantity }));
 
   try {
     const result = await db.transaction(async (tx) => {
@@ -99,7 +128,7 @@ router.post('/', requireCustomerAuth, async (req: any, res) => {
         discountPercent: number;
       }[] = [];
 
-      for (const item of items) {
+      for (const item of normalizedItems) {
         const { productId, quantity } = item;
 
         if (!productId || !quantity || quantity < 1) {
@@ -163,10 +192,15 @@ router.post('/', requireCustomerAuth, async (req: any, res) => {
         const product = prodSnapshot[0];
         const newStock = product.stock - item.quantity;
 
-        await tx
+        const stockUpdate = await tx
           .update(products)
-          .set({ stock: newStock })
-          .where(eq(products.id, item.productId));
+          .set({ stock: sql`${products.stock} - ${item.quantity}` })
+          .where(and(eq(products.id, item.productId), gte(products.stock, item.quantity)))
+          .returning({ id: products.id });
+
+        if (stockUpdate.length === 0) {
+          throw new Error(`Недостаточно товара «${item.productName}» на складе. Обновите корзину и повторите заказ.`);
+        }
 
         await tx.insert(stockCorrectionLogs).values({
           id: `corr-sf-${Date.now()}-${Math.floor(Math.random() * 9999)}`,

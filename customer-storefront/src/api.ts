@@ -107,8 +107,8 @@ export const storefrontApi = {
 
   /**
    * Get products. Optionally filter by search query and/or category id.
-   * NOTE: priceSell from the server is stored as integer kopecks (e.g. 15000 = 150 rubles).
-   * Divide by 100 when mapping to display prices.
+   * NOTE: priceSell and finalPrice are integer rubles in the retail API.
+   * Do not divide by 100 when displaying prices.
    */
   getProducts: (search?: string, category?: string) => {
     const params = new URLSearchParams();

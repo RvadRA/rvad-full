@@ -1933,7 +1933,13 @@ export default function App() {
         ) : (
           filteredOrders.map(order => {
             const isOnline = order.orderType === 'delivery' || order.orderType === 'pickup' || !!(order.cashierName && (order.cashierName.startsWith('Storefront:') || order.cashierName.includes('Storefront')));
-            const statusInfo = isOnline ? getStatusDetails(order.status, order.orderType) : { label: 'Выдан (Касса)', step: 0, color: 'text-emerald-600 dark:text-emerald-450', bg: 'bg-emerald-500' };
+            const statusInfo = order.requiresStockCheck && order.stockRequestStatus === 'PENDING'
+              ? { label: 'Проверяем наличие', step: 1, color: 'text-amber-600 dark:text-amber-400', bg: 'bg-amber-500' }
+              : order.requiresStockCheck && order.stockRequestStatus === 'CONFIRMED'
+                ? { label: 'Наличие подтверждено', step: 1, color: 'text-emerald-600 dark:text-emerald-400', bg: 'bg-emerald-500' }
+                : order.requiresStockCheck && order.stockRequestStatus === 'REJECTED'
+                  ? { label: 'Нет в наличии', step: 0, color: 'text-red-600 dark:text-red-400', bg: 'bg-red-500' }
+                  : isOnline ? getStatusDetails(order.status, order.orderType) : { label: 'Выдан (Касса)', step: 0, color: 'text-emerald-600 dark:text-emerald-450', bg: 'bg-emerald-500' };
             
             return (
              <div key={order.id} className={`rounded-3xl shadow-sm border overflow-hidden transition-shadow hover:shadow-md ${t.cardClass}`}>

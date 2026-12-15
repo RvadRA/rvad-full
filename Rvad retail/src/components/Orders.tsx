@@ -19,11 +19,12 @@ export default function Orders({ sales, customers, products }: OrdersProps) {
   const [filterSource, setFilterSource] = useState<'all' | 'online' | 'pos'>('all');
   const [filterPayment, setFilterPayment] = useState<'all' | 'CASH' | 'CARD' | 'DEBT' | 'SPLIT'>('all');
   const [expandedOrderId, setExpandedOrderId] = useState<string | null>(null);
+  const [stockRequestView, setStockRequestView] = useState<'pending' | 'archive'>('pending');
   const stockRequestsQuery = useQuery({
-    queryKey: ['storefront-stock-requests'],
+    queryKey: ['storefront-stock-requests', stockRequestView],
     queryFn: async () => {
       const token = localStorage.getItem('jwt_token');
-      const response = await fetch('/api/storefront/orders/admin/stock-requests', {
+      const response = await fetch(`/api/storefront/orders/admin/stock-requests?view=${stockRequestView}`, {
         headers: token ? { Authorization: `Bearer ${token}` } : {},
       });
       if (!response.ok) throw new Error('Не удалось загрузить заявки на проверку наличия.');
@@ -121,25 +122,31 @@ export default function Orders({ sales, customers, products }: OrdersProps) {
       {/* Customer requests requiring physical stock verification */}
       <section className="bg-[#161920] p-5 rounded-2xl border border-amber-500/30 shadow-lg space-y-3">
         <div className="flex items-center justify-between gap-3">
-          <h3 className="text-sm font-bold text-amber-300">Заявки с сайта — проверить наличие</h3>
-          <span className="text-xs font-mono text-amber-200">{(stockRequestsQuery.data || []).filter((item: any) => item.status === 'PENDING').length} ожидают · всего {(stockRequestsQuery.data || []).length}</span>
+          <div className="flex flex-wrap items-center gap-3">
+            <h3 className="text-sm font-bold text-amber-300">Заявки с сайта</h3>
+            <div className="flex rounded-lg bg-black/20 p-1 gap-1">
+              <button type="button" onClick={() => setStockRequestView('pending')} className={`rounded-md px-3 py-1.5 text-[10px] font-bold ${stockRequestView === 'pending' ? 'bg-amber-500 text-black' : 'text-slate-400'}`}>Ожидают проверки</button>
+              <button type="button" onClick={() => setStockRequestView('archive')} className={`rounded-md px-3 py-1.5 text-[10px] font-bold ${stockRequestView === 'archive' ? 'bg-indigo-600 text-white' : 'text-slate-400'}`}>Архив</button>
+            </div>
+          </div>
+          <span className="text-xs font-mono text-amber-200">{(stockRequestsQuery.data || []).length} {stockRequestView === 'pending' ? 'ожидают' : 'в архиве'}</span>
         </div>
         {stockRequestsQuery.isLoading ? (
           <p className="text-xs text-slate-400">Загрузка заявок…</p>
         ) : stockRequestsQuery.isError ? (
           <p className="text-xs text-rose-300">Не удалось загрузить заявки. Проверьте права доступа и подключение.</p>
         ) : (stockRequestsQuery.data || []).length === 0 ? (
-          <p className="text-xs text-slate-500">Заявок с сайта пока нет.</p>
+          <p className="text-xs text-slate-500">{stockRequestView === 'pending' ? 'Нет заявок, ожидающих проверки.' : 'Архив пока пуст.'}</p>
         ) : (
           <div className="space-y-3">
-            {[...(stockRequestsQuery.data || [])].sort((a: any, b: any) => (a.status === 'PENDING' ? -1 : 1) - (b.status === 'PENDING' ? -1 : 1)).map((request: any) => (
+            {(stockRequestsQuery.data || []).map((request: any) => (
               <div key={request.id} className="rounded-xl border border-slate-700 bg-[#1C1E26] p-3 space-y-2">
                 <div className="flex flex-wrap justify-between gap-2">
                   <div>
                     <p className="text-xs font-bold text-white">Заявка {request.id}</p>
                     <p className="text-[10px] text-slate-400">{new Date(request.createdAt).toLocaleString('ru-RU')} · {request.customerName} · {request.customerPhone}</p>
                   </div>
-                  <span className={`text-[10px] font-bold ${request.status === 'PENDING' ? 'text-amber-300' : request.status === 'CONFIRMED' ? 'text-emerald-300' : 'text-rose-300'}`}>{request.status === 'PENDING' ? 'Ожидает проверки' : request.status === 'CONFIRMED' ? 'Наличие подтверждено' : 'Товара нет'}</span>
+                  <span className={`text-[10px] font-bold ${request.status === 'PENDING' ? 'text-amber-300' : request.status === 'CONFIRMED' ? 'text-emerald-300' : 'text-rose-300'}`}>{request.status === 'PENDING' ? 'Ожидает проверки' : request.status === 'CONFIRMED' ? 'Заказ оформлен' : request.status === 'CANCELLED' ? 'Отменена' : 'Отклонена'}</span>
                 </div>
                 <div className="text-xs text-slate-300 space-y-1">
                   {(request.items || []).map((item: any) => {
@@ -167,11 +174,11 @@ export default function Orders({ sales, customers, products }: OrdersProps) {
                 {request.comment && <p className="text-[10px] text-slate-400">Комментарий: {request.comment}</p>}
                 {request.status === 'PENDING' ? (
                   <div className="flex flex-wrap gap-2 pt-1">
-                    <button type="button" onClick={() => updateStockRequest(request.id, 'CONFIRMED', request.items || [])} disabled={processingRequestId === request.id || (request.items || []).some((item: any) => typeof item.available !== 'boolean' && typeof itemAvailability[request.id + ':' + item.productId] !== 'boolean')} className="px-3 py-2 rounded-lg bg-emerald-600 text-white text-[10px] font-bold disabled:opacity-50">{processingRequestId === request.id ? 'Оформление…' : 'Оформить доступные товары'}</button>
+                    <button type="button" onClick={() => updateStockRequest(request.id, 'CONFIRMED', request.items || [])} disabled={processingRequestId === request.id || (request.items || []).some((item: any) => typeof item.available !== 'boolean' && typeof itemAvailability[request.id + ':' + item.productId] !== 'boolean') || !(request.items || []).some((item: any) => (typeof item.available === 'boolean' ? item.available : itemAvailability[request.id + ':' + item.productId]) === true)} className="px-3 py-2 rounded-lg bg-emerald-600 text-white text-[10px] font-bold disabled:opacity-50">{processingRequestId === request.id ? 'Оформление…' : 'Оформить доступные товары'}</button>
                     <button type="button" onClick={() => updateStockRequest(request.id, 'REJECTED')} className="px-3 py-2 rounded-lg bg-rose-600/20 text-rose-300 border border-rose-500/30 text-[10px] font-bold">Товара нет</button>
                   </div>
                 ) : (
-                  <p className="text-[10px] text-slate-400">{request.status === 'CONFIRMED' ? 'Заказ оформлен как продажа. Выполнены корректировка остатков и списание заказанного количества.' : 'Заявка отклонена: товара нет в наличии.'}</p>
+                  <p className="text-[10px] text-slate-400">{request.status === 'CONFIRMED' ? 'Заказ оформлен как продажа.' : request.status === 'CANCELLED' ? 'Заявка отменена клиентом.' : 'Заявка отклонена: товара нет в наличии.'}</p>
                 )}
               </div>
             ))}

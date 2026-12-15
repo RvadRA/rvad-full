@@ -18,7 +18,7 @@ import {
   debtPayments,
   storefrontStockRequests,
 } from '../db/schema';
-import { and, desc, eq, gte, sql } from 'drizzle-orm';
+import { and, desc, eq, gte, ne, sql } from 'drizzle-orm';
 import jwt from 'jsonwebtoken';
 
 const router = Router();
@@ -362,9 +362,12 @@ router.post('/', requireCustomerAuth, async (req: any, res) => {
 });
 
 // Admin queue: customer requests waiting for physical stock verification.
-router.get('/admin/stock-requests', requireAuth([UserRole.OWNER, UserRole.ADMIN]), async (_req: any, res) => {
+router.get('/admin/stock-requests', requireAuth([UserRole.OWNER, UserRole.ADMIN]), async (req: any, res) => {
   try {
-    const requests = await db.select().from(storefrontStockRequests).orderBy(desc(storefrontStockRequests.createdAt));
+    const view = req.query.view === 'archive' ? 'archive' : 'pending';
+    const requests = await db.select().from(storefrontStockRequests)
+      .where(view === 'archive' ? ne(storefrontStockRequests.status, 'PENDING') : eq(storefrontStockRequests.status, 'PENDING'))
+      .orderBy(desc(storefrontStockRequests.createdAt));
     return res.json(requests);
   } catch (error: any) {
     return res.status(500).json({ error: error.message });

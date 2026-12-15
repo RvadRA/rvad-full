@@ -194,6 +194,12 @@ export const api = {
         body: JSON.stringify(data)
       });
     },
+    incrementDebt(id: string, amount: number): Promise<Supplier> {
+      return apiRequest<Supplier>(`/api/suppliers/${id}/increment-debt`, {
+        method: 'POST',
+        body: JSON.stringify({ amount })
+      });
+    },
     delete(id: string): Promise<void> {
       return apiRequest<void>(`/api/suppliers/${id}`, {
         method: 'DELETE'

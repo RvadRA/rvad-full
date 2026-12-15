@@ -301,17 +301,24 @@ export default function CRM({
       .replace(/[ё]/g, 'е')
       .replace(/[^\p{L}\p{N}]+/gu, ' ')
       .trim();
-    const seenDraftKeys = new Set<string>();
     const duplicateNames: string[] = [];
-    for (const item of draftItems) {
-      const key = item.barcode?.trim()
-        ? `barcode:${item.barcode.trim()}`
-        : `name:${normalizeName(item.name)}`;
-      if (seenDraftKeys.has(key)) duplicateNames.push(item.name);
-      seenDraftKeys.add(key);
+    for (let index = 0; index < draftItems.length; index++) {
+      const current = draftItems[index];
+      const duplicate = draftItems.some((other, otherIndex) =>
+        otherIndex !== index &&
+        ((current.barcode?.trim() && other.barcode?.trim() === current.barcode.trim()) ||
+          normalizeName(other.name) === normalizeName(current.name))
+      );
+      if (duplicate) duplicateNames.push(current.name);
     }
     if (duplicateNames.length > 0) {
       alert(`В накладной найдены повторяющиеся позиции: ${duplicateNames.join(', ')}. Удалите или проверьте дубликаты в предварительном списке перед импортом.`);
+      return;
+    }
+
+    const missingBarcodes = draftItems.filter(item => !item.barcode?.trim());
+    if (missingBarcodes.length > 0) {
+      alert(`У ${missingBarcodes.length} позиций отсутствует штрихкод. Нажмите «Сгенерировать пустые ШК» или заполните код вручную перед импортом.`);
       return;
     }
 
@@ -1445,11 +1452,17 @@ export default function CRM({
                         <th className="p-2.5 text-center w-[15%]">Закуп (шт.)</th>
                         <th className="p-2.5 text-center w-[15%]">Продажа (шт.)</th>
                         <th className="p-2.5 text-center w-[8%]">Маркер</th>
+                        <th className="p-2.5 text-center">Действие</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-800/50 text-slate-300">
                       {draftItems.map((item, idx) => {
                         const markup = item.priceSell && item.priceBuy ? Math.round(((item.priceSell - item.priceBuy) / item.priceBuy) * 100) : 0;
+                        const duplicate = draftItems.some((other, otherIdx) =>
+                          otherIdx !== idx &&
+                          ((item.barcode?.trim() && other.barcode?.trim() === item.barcode.trim()) ||
+                            other.name.trim().toLocaleLowerCase('ru') === item.name.trim().toLocaleLowerCase('ru'))
+                        );
                         return (
                           <tr key={idx} className="hover:bg-slate-900/20 bg-[#161920]">
                             {/* Product Name & Barcodes Inline Editing */}
@@ -1539,6 +1552,16 @@ export default function CRM({
                                   В базе
                                 </span>
                               )}
+                            </td>
+                            <td className="p-2.5 text-center space-y-1">
+                              {duplicate && <span className="block text-[9px] text-amber-400 font-bold">ДУБЛЬ</span>}
+                              <button
+                                type="button"
+                                onClick={() => setDraftItems(prev => prev.filter((_, itemIndex) => itemIndex !== idx))}
+                                className="text-[10px] text-rose-400 hover:text-rose-300 underline"
+                              >
+                                Удалить
+                              </button>
                             </td>
                           </tr>
                         );

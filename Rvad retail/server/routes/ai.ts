@@ -276,6 +276,42 @@ const BARCODE_DB: Record<string, {
   }
 };
 
+
+export async function categorizeCatalogItems(
+  productNames: string[],
+  existingCategories: string[]
+): Promise<Map<string, string>> {
+  if (!ai) throw new Error('Gemini API ключ не настроен. Автоматическая классификация каталога недоступна.');
+  const uniqueNames = Array.from(new Set(productNames.map(name => name.trim()).filter(Boolean)));
+  if (uniqueNames.length === 0) return new Map();
+  const prompt = `Ты классификатор товаров для POS-системы. Для каждого товара выбери наиболее подходящую категорию.
+Сначала обязательно используй одну из существующих категорий, если она подходит по смыслу. Не создавай синонимы и варианты написания существующих категорий.
+Существующие категории: ${JSON.stringify(existingCategories)}
+Если ни одна существующая категория не подходит, предложи короткое общее название новой категории на русском.
+Не используй бренд как категорию. Примеры: мыло, шампунь, средство для посуды -> бытовая химия; лампы и провода -> электрика; продукты питания -> продукты.
+Верни только JSON-массив объектов вида [{"name":"точное исходное название","category":"категория"}].
+Товары: ${JSON.stringify(uniqueNames)}`;
+  const response = await generateContentWithRetry(ai, {
+    model: "gemini-3.5-flash",
+    contents: prompt,
+  });
+  const parsed = extractJsonArray(response.text || '');
+  if (parsed.length !== uniqueNames.length) {
+    throw new Error('ИИ вернул неполную классификацию каталога. Импорт отменён, чтобы не назначить неверные категории.');
+  }
+  const result = new Map<string, string>();
+  for (const item of parsed) {
+    if (typeof item?.name !== 'string' || typeof item?.category !== 'string' || !item.category.trim()) {
+      throw new Error('ИИ вернул некорректную категорию. Импорт отменён.');
+    }
+    result.set(item.name, item.category.trim());
+  }
+  for (const name of uniqueNames) {
+    if (!result.has(name)) throw new Error('ИИ не классифицировал товар: ' + name);
+  }
+  return result;
+}
+
 function normalizeCategoryName(cat: string): string {
   const norm = cat.toLowerCase();
   if (norm.includes("бытов") || norm.includes("химия") || norm.includes("мыло") || norm.includes("космет") || norm.includes("клей") || norm.includes("cleaning") || norm.includes("detergent") || norm.includes("dove") || norm.includes("colgate") || norm.includes("fairy")) {

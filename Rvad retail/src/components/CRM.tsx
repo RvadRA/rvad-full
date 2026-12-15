@@ -83,6 +83,9 @@ export default function CRM({
   const [supPhone, setSupPhone] = useState('');
   const [invoiceSupplierName, setInvoiceSupplierName] = useState('');
   const [invoiceSupplierNeedsSelection, setInvoiceSupplierNeedsSelection] = useState(false);
+  const [isCatalogImporting, setIsCatalogImporting] = useState(false);
+  const [catalogImportResult, setCatalogImportResult] = useState('');
+  const catalogFileInputRef = useRef<HTMLInputElement>(null);
 
   // Procurement order form states
   const [procureProductId, setProcureProductId] = useState<string>(products[0]?.id || '');
@@ -108,6 +111,29 @@ export default function CRM({
   const [isParsing, setIsParsing] = useState<boolean>(false);
   const [dragActive, setDragActive] = useState<boolean>(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const handleCatalogImport = async (file?: File) => {
+    if (!file) return;
+    if (!/\.xlsx?$/i.test(file.name)) { setCatalogImportResult('Выберите файл .xls или .xlsx.'); return; }
+    const confirmed = window.confirm('Импортировать каталог из файла «' + file.name + '»? Будут созданы отсутствующие поставщики и товары. Цена продажи рассчитывается как закупочная +25%. Исторические количества не будут добавлены на склад.');
+    if (!confirmed) { if (catalogFileInputRef.current) catalogFileInputRef.current.value = ''; return; }
+    setIsCatalogImporting(true);
+    setCatalogImportResult('Импортируем каталог…');
+    try {
+      const result = await api.products.importCatalog(file);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['products'] }),
+        queryClient.invalidateQueries({ queryKey: ['suppliers'] }),
+        queryClient.invalidateQueries({ queryKey: ['categories'] }),
+      ]);
+      setCatalogImportResult('Готово: строк ' + result.rowsRead + '; поставщиков создано ' + result.suppliersCreated + '; товаров создано ' + result.productsCreated + '; товаров обновлено ' + result.productsUpdated + '; новых категорий создано ' + result.categoriesCreated + '. Категории: ' + result.categories.join(', ') + '. Наценка 25%. Остатки не менялись.');
+    } catch (error: any) {
+      setCatalogImportResult('Ошибка импорта: ' + (error?.message || 'неизвестная ошибка'));
+    } finally {
+      setIsCatalogImporting(false);
+      if (catalogFileInputRef.current) catalogFileInputRef.current.value = '';
+    }
+  };
 
   const handleLoadTemplateInvoice = (type: 'REMSNAB' | 'KABELTECH') => {
     setSelectedTemplate(type);
@@ -1318,6 +1344,20 @@ export default function CRM({
               <span className="text-[9.5px] bg-blue-500/10 text-blue-300 font-bold px-2 py-0.5 rounded-md border border-blue-500/15 font-mono">
                 Sandbox Mode v1.0
               </span>
+            </div>
+
+            <div className="rounded-xl border border-emerald-700/40 bg-emerald-900/10 p-3 space-y-2">
+              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                <div>
+                  <p className="text-xs font-bold text-emerald-300">Массовое создание каталога из сводного Excel</p>
+                  <p className="text-[10px] text-slate-400">ИИ распределяет товары по существующим категориям и создаёт новую только при необходимости. Цена продажи = закупка +25%; остаток остаётся 0.</p>
+                </div>
+                <button type="button" disabled={isCatalogImporting} onClick={() => catalogFileInputRef.current?.click()} className="px-3 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold disabled:opacity-50">
+                  {isCatalogImporting ? 'Импорт…' : 'Импортировать каталог Excel'}
+                </button>
+                <input ref={catalogFileInputRef} type="file" accept=".xls,.xlsx" className="hidden" onChange={event => void handleCatalogImport(event.target.files?.[0])} />
+              </div>
+              {catalogImportResult && <p className="text-[10px] text-emerald-200">{catalogImportResult}</p>}
             </div>
 
             {/* Real File Upload & Visual Drag and Drop Area */}

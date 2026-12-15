@@ -100,6 +100,11 @@ export const api = {
   },
 
   products: {
+    importCatalog(file: File): Promise<{ success: boolean; rowsRead: number; suppliersCreated: number; productsCreated: number; productsUpdated: number; categoriesCreated: number; categories: string[]; markupPercent: number; stockAdded: number; note: string }> {
+      const form = new FormData();
+      form.append('file', file);
+      return apiRequest('/api/products/import-catalog', { method: 'POST', body: form });
+    },
     list(search?: string, category?: string): Promise<Product[]> {
       const params = new URLSearchParams();
       if (search) params.set('search', search);

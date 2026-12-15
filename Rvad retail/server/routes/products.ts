@@ -1,11 +1,28 @@
 import { Router } from 'express';
+import multer from 'multer';
+import * as XLSX from 'xlsx';
+import { randomUUID } from 'crypto';
 import { db } from '../db/connection';
-import { products, stockCorrectionLogs, securityAuditLogs, suppliers } from '../db/schema';
+import { products, stockCorrectionLogs, securityAuditLogs, suppliers, categories } from '../db/schema';
 import { eq, ilike, and, or } from 'drizzle-orm';
 import { requireAuth } from '../middleware/requireAuth';
 import { UserRole } from '../../src/types';
+import { categorizeCatalogItems } from './ai';
 
 const router = Router();
+const catalogUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
+const normalizeCatalogText = (value: string) => value.toLocaleLowerCase('ru').replace(/[ё]/g, 'е').replace(/[^a-zа-я0-9]+/gi, ' ').trim();
+const parseCatalogNumber = (value: unknown): number => {
+  const normalized = String(value ?? '').replace(/\s/g, '').replace(/[₽рР]/g, '').replace(',', '.');
+  const parsed = Number(normalized);
+  return Number.isFinite(parsed) ? parsed : 0;
+};
+const makeInternalBarcode = (reserved: Set<string>) => {
+  let code = '';
+  do { code = '200' + String(Math.floor(Math.random() * 10000000000)).padStart(10, '0'); } while (reserved.has(code));
+  reserved.add(code);
+  return code;
+};
 
 // GET /api/products - list all products, support optional ?search= and ?category=
 router.get('/', requireAuth(), async (req, res) => {
@@ -33,6 +50,128 @@ router.get('/', requireAuth(), async (req, res) => {
     return res.json(results);
   } catch (error: any) {
     return res.status(500).json({ error: error.message });
+  }
+});
+
+
+// POST /api/products/import-catalog - import a supplier catalogue summary safely.
+// Historical purchase totals are deliberately NOT used as current stock.
+router.post('/import-catalog', requireAuth([UserRole.OWNER, UserRole.ADMIN]), catalogUpload.single('file'), async (req, res) => {
+  try {
+    if (!req.file) return res.status(400).json({ error: 'Прикрепите файл Excel (.xls или .xlsx).' });
+    const ext = req.file.originalname.toLowerCase().split('.').pop();
+    if (ext !== 'xls' && ext !== 'xlsx') return res.status(400).json({ error: 'Поддерживаются только файлы .xls и .xlsx.' });
+    const workbook = XLSX.read(req.file.buffer, { type: 'buffer', cellDates: false });
+    const parsedRows: Array<{ name: string; supplier: string; unit: string; quantity: number; totalCost: number }> = [];
+    for (const sheetName of workbook.SheetNames) {
+      const matrix = XLSX.utils.sheet_to_json<unknown[]>(workbook.Sheets[sheetName], { header: 1, raw: false, defval: '' });
+      const headerIndex = matrix.findIndex(row => row.some(cell => normalizeCatalogText(String(cell)).includes('поставщик')) && row.some(cell => normalizeCatalogText(String(cell)).includes('наименование товара')));
+      if (headerIndex < 0) continue;
+      const headers = matrix[headerIndex].map(cell => normalizeCatalogText(String(cell)));
+      const col = (part: string) => headers.findIndex(header => header.includes(part));
+      const supplierCol = col('поставщик');
+      const nameCol = col('наименование товара');
+      const unitCol = col('ед изм');
+      const qtyCol = col('общее количество');
+      const sumCol = col('общая сумма закупок');
+      if ([supplierCol, nameCol, qtyCol, sumCol].some(index => index < 0)) continue;
+      for (const row of matrix.slice(headerIndex + 1)) {
+        const name = String(row[nameCol] ?? '').trim();
+        const supplier = String(row[supplierCol] ?? '').trim();
+        const quantity = parseCatalogNumber(row[qtyCol]);
+        const totalCost = parseCatalogNumber(row[sumCol]);
+        if (!name || !supplier || !Number.isSafeInteger(quantity) || quantity <= 0 || totalCost <= 0) continue;
+        parsedRows.push({ name, supplier, unit: String(row[unitCol] ?? '').trim() || 'шт', quantity, totalCost });
+      }
+    }
+    if (parsedRows.length === 0) return res.status(422).json({ error: 'Не найдена таблица с колонками поставщика, товара, общего количества и общей суммы закупок.' });
+    const currentCategories = await db.select().from(categories);
+    const categoryNames = currentCategories.map(category => category.name);
+    const aiCategories = await categorizeCatalogItems(parsedRows.map(row => row.name), categoryNames);
+
+    const summary = await db.transaction(async tx => {
+      const existingSuppliers = await tx.select().from(suppliers);
+      const supplierMap = new Map<string, typeof existingSuppliers[number]>();
+      for (const supplier of existingSuppliers) {
+        supplierMap.set(normalizeCatalogText(supplier.company), supplier);
+        supplierMap.set(normalizeCatalogText(supplier.name), supplier);
+      }
+      const supplierIds = new Map<string, string>();
+      let suppliersCreated = 0;
+      for (const row of parsedRows) {
+        const key = normalizeCatalogText(row.supplier);
+        if (supplierIds.has(key)) continue;
+        let supplier = supplierMap.get(key);
+        if (!supplier) {
+          const [created] = await tx.insert(suppliers).values({ id: 'sup-' + randomUUID(), name: row.supplier, company: row.supplier, phone: 'Не указан — заполнить администратору', debt: 0 }).returning();
+          supplier = created;
+          supplierMap.set(key, created);
+          suppliersCreated++;
+        }
+        supplierIds.set(key, supplier.id);
+      }
+      const categoryRows = await tx.select().from(categories);
+      const categoryMap = new Map(categoryRows.map(category => [normalizeCatalogText(category.name), category]));
+      const resolvedCategories = new Map<string, string>();
+      let categoriesCreated = 0;
+      for (const row of parsedRows) {
+        const proposedName = aiCategories.get(row.name);
+        if (!proposedName) throw new Error('ИИ не определил категорию для товара: ' + row.name);
+        const normalized = normalizeCatalogText(proposedName);
+        let category = categoryMap.get(normalized);
+        if (!category) {
+          const [createdCategory] = await tx.insert(categories).values({
+            id: 'cat-' + randomUUID(),
+            name: proposedName,
+            skuPrefix: 'CAT',
+          }).returning();
+          category = createdCategory;
+          categoryMap.set(normalizeCatalogText(createdCategory.name), createdCategory);
+          categoriesCreated++;
+        }
+        resolvedCategories.set(row.name, category.name);
+      }
+      const existingProducts = await tx.select().from(products);
+      const productMap = new Map(existingProducts.map(product => [normalizeCatalogText(product.name), product]));
+      const reservedBarcodes = new Set(existingProducts.map(product => product.barcode));
+      let productsCreated = 0;
+      let productsUpdated = 0;
+      for (const row of parsedRows) {
+        const key = normalizeCatalogText(row.name);
+        const supplierId = supplierIds.get(normalizeCatalogText(row.supplier))!;
+        const unitCost = row.totalCost / row.quantity;
+        const priceBuy = Math.round(unitCost);
+        const priceSell = Math.round(priceBuy * 1.25);
+        const existing = productMap.get(key);
+        if (existing) {
+          await tx.update(products).set({ priceBuy, priceSell, supplierId, unit: row.unit, category: resolvedCategories.get(row.name)! }).where(eq(products.id, existing.id));
+          productsUpdated++;
+          continue;
+        }
+        let barcode = '';
+        do { barcode = '200' + String(Math.floor(Math.random() * 10000000000)).padStart(10, '0'); } while (reservedBarcodes.has(barcode));
+        reservedBarcodes.add(barcode);
+        const created = {
+          id: 'prod-' + randomUUID(), name: row.name, barcode, category: resolvedCategories.get(row.name)!,
+          sku: 'IMP-' + randomUUID().slice(0, 8).toUpperCase(), imageUrl: null,
+          priceBuy, priceSell, priceWholesale: null, stock: 0, minStock: 0, unit: row.unit,
+          supplierId, responsibleEmployeeId: null, originalPriceSell: null, isPromo: false, promoLabel: null,
+        };
+        await tx.insert(products).values(created);
+        productMap.set(key, created as any);
+        productsCreated++;
+      }
+      await tx.insert(securityAuditLogs).values({
+        id: 'aud-' + randomUUID(), role: (req as any).user.role, userName: (req as any).user.name,
+        action: 'Импорт каталога из Excel',
+        details: 'Файл ' + req.file!.originalname + ': создано товаров ' + productsCreated + ', обновлено ' + productsUpdated + ', поставщиков создано ' + suppliersCreated + '. Исторические количества не добавлялись на склад.',
+        severity: 'INFO',
+      });
+      return { rowsRead: parsedRows.length, suppliersCreated, productsCreated, productsUpdated, categoriesCreated, categories: Array.from(new Set(resolvedCategories.values())) };
+    });
+    return res.json({ success: true, ...summary, markupPercent: 25, stockAdded: 0, note: 'Количество из сводной таблицы не считается текущим остатком. Для реального прихода используйте отдельную накладную.' });
+  } catch (error: any) {
+    return res.status(500).json({ error: error.message || 'Не удалось импортировать каталог.' });
   }
 });
 

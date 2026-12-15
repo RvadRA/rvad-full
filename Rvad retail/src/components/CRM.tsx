@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { Customer, Supplier, Product, Category, SaleTransaction, DebtPayment, BusinessExpense, StockCorrectionLog } from '../types';
 import { Users, Truck, Plus, Phone, Search, Building, UserPlus, ShoppingBag, FolderSync, CheckCircle2, ChevronDown, ChevronUp, FileSpreadsheet, Sparkles, UploadCloud, Check, Package, Layers, Info, Trash2, Edit3, Coins, ArrowDownLeft, ArrowUpRight } from 'lucide-react';
 import { api } from '../utils/api';
@@ -87,6 +87,13 @@ export default function CRM({
   const [procureQty, setProcureQty] = useState<number>(50);
   const [procurePriceBuy, setProcurePriceBuy] = useState<number>(products[0]?.priceBuy || 100);
   const [procureSupplierId, setProcureSupplierId] = useState<string>(suppliers[0]?.id || '');
+
+  // Supplier data loads asynchronously; keep the controlled select on a real supplier ID.
+  useEffect(() => {
+    if (suppliers.length > 0 && !suppliers.some(supplier => supplier.id === procureSupplierId)) {
+      setProcureSupplierId(suppliers[0].id);
+    }
+  }, [suppliers, procureSupplierId]);
   const [procureIsCredit, setProcureIsCredit] = useState<boolean>(true);
 
   // Batch Invoice Importer States
@@ -303,11 +310,21 @@ export default function CRM({
 
   const handleCommitBatchInvoice = async () => {
     if (draftItems.length === 0) return;
-    const selectedSupplier = suppliers.find(supplier => supplier.id === procureSupplierId);
-    if (!selectedSupplier) {
-      alert('Поставщик не выбран или отсутствует в базе. Сначала добавьте поставщика в разделе «Поставщики», затем выберите его для импорта. Импорт остановлен без изменений.');
+    // Re-check against the server immediately before writing: cached supplier data can be stale.
+    let verifiedSupplier: Supplier | undefined;
+    try {
+      const latestSuppliers = await api.suppliers.list();
+      verifiedSupplier = latestSuppliers.find(supplier => supplier.id === procureSupplierId);
+    } catch (error: any) {
+      alert(`Не удалось проверить поставщика в базе: ${error.message || error}. Импорт остановлен без изменений.`);
       return;
     }
+    if (!verifiedSupplier) {
+      alert('Выбранный поставщик больше не найден в базе. Обновите список поставщиков и выберите действующего поставщика. Импорт остановлен без изменений.');
+      queryClient.invalidateQueries({ queryKey: ['suppliers'] });
+      return;
+    }
+    const verifiedSupplierId = verifiedSupplier.id;
 
     const normalizeName = (value: string) => value
       .toLocaleLowerCase('ru')
@@ -391,7 +408,7 @@ export default function CRM({
 
         if (matched) {
           // Existing item - restock
-          await onRestockFromSupplier(matched.id, item.qty, item.priceBuy, procureSupplierId, batchIsCredit);
+          await onRestockFromSupplier(matched.id, item.qty, item.priceBuy, verifiedSupplierId, batchIsCredit);
           
           // Update product details inline if they changed
           if (onUpdateProduct) {
@@ -444,11 +461,11 @@ export default function CRM({
             stock: 0,
             unit: (item as any).unit || 'шт.',
             minStock: 5,
-            supplierId: procureSupplierId
+            supplierId: verifiedSupplierId
           } as any);
 
           // Now trigger restock for this product (increments inventory stock AND updates supplier debt in credit)
-          await onRestockFromSupplier(generatedProductId, item.qty, item.priceBuy, procureSupplierId, batchIsCredit);
+          await onRestockFromSupplier(generatedProductId, item.qty, item.priceBuy, verifiedSupplierId, batchIsCredit);
           
           newProductsRegistered++;
           itemsProcessedCount++;

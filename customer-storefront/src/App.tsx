@@ -1009,20 +1009,8 @@ export default function App() {
     });
   };
 
-  // Cart actions with crisp sounds
+  // Products with zero ERP stock can still be requested; the server routes these orders to admin verification.
   const addToCart = (product: Product) => {
-    const currentQuantity = cart.find(item => item.id === product.id)?.quantity ?? 0;
-    const availableStock = product.stock ?? 0;
-    if (availableStock <= currentQuantity) {
-      addToast(
-        availableStock <= 0
-          ? 'Товар временно отсутствует на складе.'
-          : `Доступно только ${availableStock} шт.`,
-        'warning'
-      );
-      return;
-    }
-
     SoundEngine.playChime();
     setCart(prev => {
       const existing = prev.find(item => item.id === product.id);
@@ -1034,13 +1022,6 @@ export default function App() {
   };
 
   const updateQuantity = (id: string, delta: number) => {
-    const product = productsData.find(item => item.id === id);
-    const currentQuantity = cart.find(item => item.id === id)?.quantity ?? 0;
-    if (delta > 0 && currentQuantity >= (product?.stock ?? 0)) {
-      addToast('Достигнуто максимальное количество товара на складе.', 'warning');
-      return;
-    }
-
     SoundEngine.playTick();
     setCart(prev => prev.map(item => {
       if (item.id === id) {
@@ -1063,12 +1044,7 @@ export default function App() {
         }
         const existing = updated.find(item => item.id === orderItem.id);
         const currentQuantity = existing?.quantity ?? 0;
-        const available = Math.max(0, prod.stock ?? 0);
-        const quantityToAdd = Math.min(orderItem.quantity, Math.max(0, available - currentQuantity));
-        if (quantityToAdd <= 0) {
-          skipped += 1;
-          return;
-        }
+        const quantityToAdd = orderItem.quantity;
         if (existing) existing.quantity += quantityToAdd;
         else updated.push({ ...prod, quantity: quantityToAdd });
         if (quantityToAdd < orderItem.quantity) skipped += 1;
@@ -1077,7 +1053,7 @@ export default function App() {
     });
     SoundEngine.playSuccess();
     setQuickOrderNotice(skipped
-      ? `Повтор заказа ${order.id}: часть товаров недоступна или ограничена остатком.`
+      ? `Повтор заказа ${order.id}: некоторые товары больше не найдены в каталоге.`
       : `Товары из заказа ${order.id} добавлены в корзину!`);
     setActiveTab('cart');
     setTimeout(() => setQuickOrderNotice(null), 4000);
@@ -1093,12 +1069,8 @@ export default function App() {
     );
 
     if (matchedProd) {
-      const currentQuantity = cart.find(item => item.id === matchedProd.id)?.quantity ?? 0;
-      const available = Math.max(0, matchedProd.stock ?? 0);
-      if (!Number.isInteger(quickArticleQty) || quickArticleQty < 1 || quickArticleQty + currentQuantity > available) {
-        setQuickOrderNotice(available <= currentQuantity
-          ? 'Товар отсутствует на складе или уже достигнут лимит.'
-          : `Доступно для добавления: ${available - currentQuantity} шт.`);
+      if (!Number.isInteger(quickArticleQty) || quickArticleQty < 1) {
+        setQuickOrderNotice('Укажите корректное количество товара.');
         return;
       }
       SoundEngine.playSuccess();
@@ -1798,11 +1770,10 @@ export default function App() {
                         <button 
                           type="button"
                           onClick={() => addToCart(product)}
-                          disabled={(product.stock ?? 0) <= 0}
-                          aria-label={(product.stock ?? 0) <= 0 ? 'Нет в наличии' : `Добавить ${product.name} в корзину`}
-                          className={`w-8 sm:w-9 h-8 sm:h-9 rounded-full flex items-center justify-center transition-all active:scale-90 hover:opacity-95 shrink-0 shadow-sm disabled:cursor-not-allowed disabled:opacity-40 ${t.accentBgClass} ${t.accentTextClass}`}
+                          aria-label={`Добавить ${product.name} в корзину`}
+                          className={`w-8 sm:w-9 h-8 sm:h-9 rounded-full flex items-center justify-center transition-all active:scale-90 hover:opacity-95 shrink-0 shadow-sm ${t.accentBgClass} ${t.accentTextClass}`}
                         >
-                          {(product.stock ?? 0) <= 0 ? <X className="w-4 sm:w-5 h-4 sm:h-5" /> : <Plus className="w-4 sm:w-5 h-4 sm:h-5" />}
+                          <Plus className="w-4 sm:w-5 h-4 sm:h-5" />
                         </button>
                       )}
                     </div>

@@ -37,6 +37,7 @@ import ExpensesManagement from './components/ExpensesManagement';
 import DeadStock from './components/DeadStock';
 import ShiftAuditDashboard from './components/ShiftAuditDashboard';
 import Orders from './components/Orders';
+import OwnerSetup from './components/OwnerSetup';
 import { soundEngine } from './utils/audio';
 
 import {
@@ -226,6 +227,18 @@ function AppContent() {
     queryKey: ['activeEmployees'],
     queryFn: () => fetch('/api/auth/employees').then(res => res.json()),
     enabled: !currentUserId
+  });
+
+  const {
+    data: ownerSetupStatus,
+    isLoading: ownerSetupLoading,
+    error: ownerSetupError,
+  } = useQuery({
+    queryKey: ['ownerSetupStatus'],
+    queryFn: () => api.auth.getSetupStatus(),
+    enabled: !currentUserId,
+    retry: 1,
+    refetchOnWindowFocus: true,
   });
 
   const currentUser = employees.find(e => e.id === currentUserId) || null;
@@ -873,6 +886,42 @@ function AppContent() {
   };
 
   if (!currentUserId) {
+    if (ownerSetupLoading || !ownerSetupStatus) {
+      return (
+        <div className="min-h-screen bg-[#0F1115] text-slate-200 flex items-center justify-center px-4">
+          <div className="text-center">
+            <div className="mx-auto mb-3 h-8 w-8 animate-spin rounded-full border-2 border-slate-700 border-t-sky-400" />
+            <p className="text-sm text-slate-400">Проверяем настройку системы...</p>
+          </div>
+        </div>
+      );
+    }
+
+    if (ownerSetupError) {
+      return (
+        <div className="min-h-screen bg-[#0F1115] text-slate-200 flex items-center justify-center px-4">
+          <div className="max-w-md rounded-2xl border border-rose-500/30 bg-[#161920] p-6 text-center">
+            <h1 className="text-xl font-black text-white">RVAD RetailOS</h1>
+            <p className="mt-3 text-sm text-rose-300">Не удалось проверить состояние базы данных. Обновите страницу или проверьте подключение сервера.</p>
+          </div>
+        </div>
+      );
+    }
+
+    if (ownerSetupStatus.setupRequired) {
+      return (
+        <OwnerSetup
+          setupConfigured={ownerSetupStatus.setupConfigured}
+          onComplete={(result) => {
+            apiTokenManager.setToken(result.token);
+            setJwtToken(result.token);
+            setCurrentUserId(result.employee.id);
+            queryClient.invalidateQueries();
+          }}
+        />
+      );
+    }
+
     if (authenticatingEmployee) {
       const pinLength = 4;
 

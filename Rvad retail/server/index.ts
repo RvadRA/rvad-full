@@ -11,6 +11,7 @@ import jwt from 'jsonwebtoken';
 
 // Import routes
 import authRouter from './routes/auth';
+import ownerSetupRouter from './routes/ownerSetup';
 import productsRouter from './routes/products';
 import categoriesRouter from './routes/categories';
 import customersRouter from './routes/customers';
@@ -87,6 +88,7 @@ async function startServer() {
 
   // Mount API Routers
   app.use('/api/auth', authRouter);
+  app.use('/api/auth/setup', ownerSetupRouter);
   app.use('/api/products', productsRouter);
   app.use('/api/categories', categoriesRouter);
   app.use('/api/customers', customersRouter);

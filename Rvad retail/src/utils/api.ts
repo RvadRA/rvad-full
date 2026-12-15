@@ -68,6 +68,23 @@ async function apiRequest<T>(path: string, options: RequestInit = {}): Promise<T
 
 export const api = {
   auth: {
+    async getSetupStatus(): Promise<{ setupRequired: boolean; setupConfigured: boolean }> {
+      const response = await fetch('/api/auth/setup/status');
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data?.error || 'Не удалось проверить первоначальную настройку.');
+      return data;
+    },
+    async setupOwner(input: { name: string; phone: string; pin: string; setupSecret: string }): Promise<{ token: string; employee: Employee }> {
+      const response = await fetch('/api/auth/setup/owner', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(input),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data?.error || 'Не удалось создать владельца.');
+      apiTokenManager.setToken(data.token);
+      return data;
+    },
     async login(pin: string, employeeId?: string): Promise<{ token: string; employee: Employee }> {
       const res = await apiRequest<{ token: string; employee: Employee }>('/api/auth/login', {
         method: 'POST',

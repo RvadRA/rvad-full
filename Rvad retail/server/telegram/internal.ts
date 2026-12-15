@@ -446,12 +446,15 @@ export async function notifyOwnersOfStockRequest(request: any) {
   } catch (error) {
     console.error('[notifyOwnersOfStockRequest] Failed to load owner chats:', error);
   }
-  if (!chatIds.length) return;
+  if (!chatIds.length) {
+    console.warn('[notifyOwnersOfStockRequest] No owner/admin Telegram chat IDs are configured. Set OWNER_TELEGRAM_CHAT_ID or link an active OWNER/ADMIN employee chat.');
+    return;
+  }
   const items = (request.items || []).map((item: any) =>
     `• ${item.productName} — ${item.quantity} шт. (в системе: ${item.stockAtRequest})`
   ).join('\n');
   const message = `⚠️ <b>Новая заявка с сайта — проверить наличие</b>\n\n` +
-    `🧾 <b>Заявка:</b> <code>${request.requestId}</code>\n` +
+    `🧾 <b>Заявка:</b> <code>${request.orderId || request.id || request.requestId}</code>\n` +
     `👤 <b>Клиент:</b> ${request.customerName}\n` +
     `📞 <b>Телефон:</b> ${request.customerPhone}\n` +
     `📦 <b>Получение:</b> ${request.orderType === 'pickup' ? 'Самовывоз' : 'Доставка'}\n` +

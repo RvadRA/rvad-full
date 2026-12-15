@@ -391,6 +391,7 @@ export default function CRM({
     }
     const normalizedForMatch = (value: string) => value.toLocaleLowerCase('ru').replace(/[ё]/g, 'е').replace(/[^\\p{L}\\p{N}]+/gu, ' ').trim();
     const reservedCodes = new Set(latestProducts.map(product => product.barcode).filter(Boolean));
+    let barcodeConflict = '';
     const checkedDraftItems = draftItems.map(item => {
       const currentCode = item.barcode?.trim() || '';
       const owner = currentCode ? latestProducts.find(product => product.barcode === currentCode) : undefined;
@@ -399,10 +400,14 @@ export default function CRM({
           const replacementCode = createUniqueDraftBarcode(reservedCodes);
           return { ...item, barcode: replacementCode, isNew: true };
         }
-        throw new Error(`Штрихкод ${currentCode} уже принадлежит товару «${owner.name}», а не «${item.name}». Проверьте код в предварительном списке.`);
+        barcodeConflict = `Штрихкод ${currentCode} уже принадлежит товару «${owner.name}», а не «${item.name}». Проверьте код в предварительном списке.`;
       }
       return item;
     });
+    if (barcodeConflict) {
+      alert(barcodeConflict + ' Накладная не проведена.');
+      return;
+    }
     if (checkedDraftItems.some((item, index) => item.barcode !== draftItems[index].barcode)) {
       setDraftItems(checkedDraftItems);
       alert('Обнаружены повторно использованные внутренние штрихкоды. Они заменены новыми. Проверьте список и нажмите «Провести накладную» ещё раз.');

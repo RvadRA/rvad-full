@@ -143,6 +143,13 @@ export const storefrontApi = {
   /** Get the authenticated customer's full order history */
   getOrders: () => apiFetch('/api/storefront/orders'),
 
+  /** Cancel an order before fulfilment starts */
+  cancelOrder: (orderId: string, reason?: string) =>
+    apiFetch(`/api/storefront/orders/${encodeURIComponent(orderId)}/cancel`, {
+      method: 'POST',
+      body: JSON.stringify({ reason: reason || '' }),
+    }),
+
   /** Get reviews for a product */
   getReviews: (productId: string) => apiFetch(`/api/storefront/products/${productId}/reviews`),
 

@@ -147,17 +147,26 @@ export default function CRM({
     setTimeout(() => setImportFeedback(''), 4000);
   };
 
+  const createUniqueDraftBarcode = (reservedCodes: Set<string>) => {
+    let barcode = '';
+    do {
+      barcode = `200${Math.floor(1000000000 + Math.random() * 9000000000)}`;
+    } while (reservedCodes.has(barcode));
+    reservedCodes.add(barcode);
+    return barcode;
+  };
+
   const handleGenerateMissingBarcodes = () => {
     let count = 0;
+    const reservedCodes = new Set([
+      ...products.map(product => product.barcode).filter(Boolean),
+      ...draftItems.map(item => item.barcode?.trim()).filter(Boolean) as string[]
+    ]);
     setDraftItems(prev => prev.map(item => {
       if (!item.barcode || item.barcode.trim() === '') {
         count++;
-        const localCode = `200${Math.floor(1000000000 + Math.random() * 9000000000)}`;
-        return {
-          ...item,
-          barcode: localCode,
-          isNew: !products.some(p => p.barcode === localCode)
-        };
+        const localCode = createUniqueDraftBarcode(reservedCodes);
+        return { ...item, barcode: localCode, isNew: !products.some(p => p.barcode === localCode) };
       }
       return item;
     }));
@@ -181,7 +190,11 @@ export default function CRM({
   };
 
   const handleGenerateSingleBarcode = (idx: number) => {
-    const localCode = `200${Math.floor(1000000000 + Math.random() * 9000000000)}`;
+    const reservedCodes = new Set([
+      ...products.map(product => product.barcode).filter(Boolean),
+      ...draftItems.filter((_, index) => index !== idx).map(item => item.barcode?.trim()).filter(Boolean) as string[]
+    ]);
+    const localCode = createUniqueDraftBarcode(reservedCodes);
     handleUpdateDraftItem(idx, {
       barcode: localCode,
       isNew: !products.some(p => p.barcode === localCode)
@@ -1575,6 +1588,11 @@ export default function CRM({
                   {draftItems.map((item, idx) => {
                     const markup = item.priceSell && item.priceBuy ? Math.round(((item.priceSell - item.priceBuy) / item.priceBuy) * 100) : 0;
                     const isCardFocused = focusedItemIndex === idx;
+                    const hasDuplicate = draftItems.some((other, otherIdx) =>
+                      otherIdx !== idx &&
+                      ((item.barcode?.trim() && other.barcode?.trim() === item.barcode.trim()) ||
+                        other.name.trim().toLocaleLowerCase('ru').replace(/[ё]/g, 'е') === item.name.trim().toLocaleLowerCase('ru').replace(/[ё]/g, 'е'))
+                    );
                     
                     return (
                       <div
@@ -1618,7 +1636,12 @@ export default function CRM({
                         </div>
 
                         {/* Status tag */}
-                        <div className="flex gap-2 mb-4">
+                        <div className="flex gap-2 mb-4 flex-wrap">
+                          {hasDuplicate && (
+                            <span className="bg-amber-500/10 text-amber-400 border border-amber-500/20 px-2.5 py-0.5 rounded-lg text-[9px] font-mono font-bold">
+                              ⚠ ДУБЛЬ — проверьте позицию
+                            </span>
+                          )}
                           {item.isNew ? (
                             <span className="bg-amber-500/10 text-amber-500 border border-amber-500/15 px-2.5 py-0.5 rounded-lg text-[9px] font-mono font-bold">
                               🆕 Новый товар

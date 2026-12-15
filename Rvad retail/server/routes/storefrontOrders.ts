@@ -22,7 +22,7 @@ import { and, desc, eq, gte, sql } from 'drizzle-orm';
 import jwt from 'jsonwebtoken';
 
 const router = Router();
-import { notifyOwnersOfNewOrder, notifyOwnersOfStockRequest, sendTelegramMessage } from '../telegram/internal';
+import { notifyOwnersOfNewOrder, notifyOwnersOfStockRequest, notifyOwnersOfOrderCancellation, sendTelegramMessage } from '../telegram/internal';
 import { requireAuth } from '../middleware/requireAuth';
 import { UserRole } from '../../src/types';
 
@@ -543,7 +543,17 @@ router.post('/:id/cancel', requireCustomerAuth, async (req: any, res) => {
           .where(and(eq(storefrontStockRequests.id, orderId), eq(storefrontStockRequests.status, 'PENDING')))
           .returning();
         if (!updated.length) throw new Error('Заявка уже изменилась. Обновите историю заказов.');
-        return { kind: 'request' as const, id: orderId, message: 'Заявка отменена. Продажа и списание не выполнялись.' };
+        const cancelledAt = new Date();
+        await tx.insert(securityAuditLogs).values({
+          id: 'aud-cancel-' + orderId,
+          timestamp: cancelledAt,
+          role: 'CASHIER',
+          userName: 'Storefront: ' + name,
+          action: 'Клиент отменил интернет-заявку',
+          details: 'Заявка ' + orderId + ' отменена клиентом ' + name + '. Продажа и списание не выполнялись. Причина: ' + (reason || 'не указана'),
+          severity: 'WARNING',
+        });
+        return { kind: 'request' as const, id: orderId, customerName: name, reason, message: 'Заявка отменена. Продажа и списание не выполнялись.' };
       }
 
       const saleRows = await tx.select().from(saleTransactions)
@@ -592,7 +602,16 @@ router.post('/:id/cancel', requireCustomerAuth, async (req: any, res) => {
         details: 'Заказ ' + orderId + ' отменён клиентом. Товары возвращены на склад. Причина: ' + (reason || 'не указана') + (sale.paymentMethod === 'CASH' || sale.paymentMethod === 'CARD' ? '. Возврат денег должен подтвердить магазин.' : ''),
         severity: 'WARNING',
       });
-      return { kind: 'sale' as const, id: orderId, message: 'Заказ отменён. Товары возвращены на склад.' };
+      return { kind: 'sale' as const, id: orderId, customerName: name, reason, finalPrice: sale.finalPrice, paymentMethod: sale.paymentMethod, message: 'Заказ отменён. Товары возвращены на склад.' };
+    });
+
+    void notifyOwnersOfOrderCancellation({
+      orderId,
+      customerName: result.customerName,
+      reason: result.reason,
+      orderKind: result.kind,
+      finalPrice: result.kind === 'sale' ? result.finalPrice : undefined,
+      paymentMethod: result.kind === 'sale' ? result.paymentMethod : undefined,
     });
 
     if (CLIENT_BOT_TOKEN) {

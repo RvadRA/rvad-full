@@ -1,0 +1,29 @@
+name: Customer storefront checks
+
+on:
+  pull_request:
+    paths:
+      - "customer-storefront/**"
+      - ".github/workflows/storefront-ci.yml"
+  push:
+    branches: [main]
+    paths:
+      - "customer-storefront/**"
+      - ".github/workflows/storefront-ci.yml"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: customer-storefront
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: customer-storefront/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run build

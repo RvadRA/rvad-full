@@ -107,7 +107,7 @@ export const storefrontStockRequests = pgTable('storefront_stock_requests', {
   customerId: text('customer_id').notNull().references(() => customers.id, { onDelete: 'cascade' }),
   customerName: text('customer_name').notNull(),
   customerPhone: text('customer_phone').notNull(),
-  items: jsonb('items').$type<{ productId: string; productName: string; quantity: number; stockAtRequest: number; priceSell: number }[]>().notNull(),
+  items: jsonb('items').$type<{ productId: string; productName: string; quantity: number; stockAtRequest: number; priceSell: number; available?: boolean }[]>().notNull(),
   totalPrice: integer('total_price').notNull(),
   orderType: text('order_type').$type<'delivery' | 'pickup'>().notNull(),
   deliveryAddress: text('delivery_address'),

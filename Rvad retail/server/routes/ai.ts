@@ -587,7 +587,8 @@ ${JSON.stringify(existingProducts, null, 2)}
    - "priceBuy": Цена закупки за 1 штуку.
 3. Сопоставьте товар со списком существующих товаров:
    - Если совпадает, используйте "barcode" и "category" существующего товара. Поле "isNew" должно быть false.
-   - Если совпадений нет, то "isNew" должно быть true, выберите категорию и сгенерируйте уникальный штрих-код.
+   - Если совпадений нет, то "isNew" должно быть true.
+   - Если реального штрих-кода в документе нет, верните пустую строку. НИКОГДА не придумывайте и не генерируйте штрих-код при распознавании.
 
 Верните результат СТРОГО в формате JSON:
 {
@@ -611,7 +612,8 @@ ${JSON.stringify(existingProducts, null, 2)}
         parsedItems = extractJsonArray(response.text || "");
       } catch (err: any) {
         console.warn("Gemini Excel parsing failed, falling back to local heuristic:", err.message);
-        parsedItems = parseCsvHeuristically(extractedText, existingProducts);
+        parsedItems = [];
+        return res.status(502).json({ error: "Не удалось распознать Excel через Gemini. Автоматический приблизительный импорт отключён, чтобы не создавать неверные товары. Попробуйте ещё раз или проверьте файл." });
       }
     } else {
       const imagePart = {
@@ -630,6 +632,7 @@ ${JSON.stringify(existingProducts, null, 2)}
 1. Найдите таблицу товаров в накладной.
 2. Для каждой позиции извлеките name, qty (в штуках) и priceBuy (цена за штуку).
 3. Сопоставьте с существующими товарами (isNew: false/true).
+4. Извлекайте штрих-код только если он явно напечатан в документе. Если его нет или он неразборчив, верните пустую строку. Не выдумывайте штрих-коды.
 
 Верните результат СТРОГО в формате JSON.`;
 
@@ -642,16 +645,7 @@ ${JSON.stringify(existingProducts, null, 2)}
         parsedItems = extractJsonArray(response.text || "");
       } catch (err: any) {
         console.warn("Gemini Image vision OCR failed, falling back to local mock placeholder:", err.message);
-        parsedItems = [
-          {
-            name: `[ЛОКАЛЬНЫЙ ИМПОРТ: ИИ недоступен в вашей стране/регионе] Файл: ${fileName}`,
-            barcode: "460" + Math.floor(1000000000 + Math.random() * 9000000000),
-            qty: 1,
-            priceBuy: 100,
-            category: "Прочее",
-            isNew: true
-          }
-        ];
+        return res.status(502).json({ error: "Gemini не смог распознать файл. Демонстрационные товары не создавались. Проверьте доступность ИИ и повторите загрузку." });
       }
     }
 

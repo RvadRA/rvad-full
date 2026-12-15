@@ -1,5 +1,5 @@
 import { db } from '../db/connection';
-import { products, saleTransactions, customers, employees } from '../db/schema';
+import { products, saleTransactions, customers, employees, storefrontStockRequests } from '../db/schema';
 import { eq, desc } from 'drizzle-orm';
 
 export async function sendTelegramMessage(token: string, chatId: number, text: string, keyboardMarkup?: any) {
@@ -242,6 +242,9 @@ export async function handleInternalBotUpdate(token: string, message: any) {
       console.log(`[Internal Bot] Fetching orders for chatId: ${chatId}...`);
       const latestSales = await db.select().from(saleTransactions)
         .orderBy(desc(saleTransactions.timestamp));
+      const pendingStockRequests = await db.select().from(storefrontStockRequests)
+        .where(eq(storefrontStockRequests.status, 'PENDING'))
+        .orderBy(desc(storefrontStockRequests.createdAt));
       
       console.log(`[Internal Bot] Total sales in DB: ${latestSales.length}`);
       
@@ -255,12 +258,30 @@ export async function handleInternalBotUpdate(token: string, message: any) {
 
       console.log(`[Internal Bot] Matched storefront sales: ${storefrontSales.length}`);
 
-      if (storefrontSales.length === 0) {
-        await sendTelegramMessage(token, chatId, `🛍️ <b>Интернет-заказов пока нет.</b>`, ownerKeyboardMarkup);
+      if (storefrontSales.length === 0 && pendingStockRequests.length === 0) {
+        await sendTelegramMessage(token, chatId, `🛍️ <b>Интернет-заказов и заявок на проверку пока нет.</b>`, ownerKeyboardMarkup);
         return;
       }
 
-      await sendTelegramMessage(token, chatId, `🛍️ <b>Последние 5 интернет-заказов:</b>`);
+      if (pendingStockRequests.length > 0) {
+        await sendTelegramMessage(token, chatId, `⚠️ <b>Заявки с сайта, ожидающие проверки (${pendingStockRequests.length}):</b>`);
+        for (const request of pendingStockRequests.slice(0, 10)) {
+          const requestItems = (request.items || []).map((item: any) => `• ${item.productName} — ${item.quantity} шт. (остаток: ${item.stockAtRequest})`).join('\n');
+          const requestText = `🧾 <b>Заявка:</b> <code>${request.id}</code>\n` +
+            `👤 <b>Клиент:</b> ${request.customerName}\n` +
+            `📞 <b>Телефон:</b> ${request.customerPhone}\n` +
+            `📦 <b>Получение:</b> ${request.orderType === 'pickup' ? 'Самовывоз' : 'Доставка'}\n` +
+            (request.deliveryAddress ? `📍 <b>Адрес:</b> ${request.deliveryAddress}\n` : '') +
+            `🛒 <b>Товары:</b>\n${requestItems}\n` +
+            (request.comment ? `💬 <b>Комментарий:</b> ${request.comment}\n` : '') +
+            `\nПроверьте фактическое наличие и обновите заявку в панели управления.`;
+          await sendTelegramMessage(token, chatId, requestText);
+        }
+      }
+
+      if (storefrontSales.length > 0) {
+        await sendTelegramMessage(token, chatId, `🛍️ <b>Последние 5 интернет-заказов:</b>`);
+      }
 
       for (const sale of storefrontSales) {
       const itemsList = Array.isArray(sale.items) ? sale.items : [];
@@ -427,18 +448,21 @@ export async function notifyOwnersOfStockRequest(request: any) {
   } catch (error) {
     console.error('[notifyOwnersOfStockRequest] Failed to load owner chats:', error);
   }
-  if (!chatIds.length) return;
+  if (!chatIds.length) {
+    console.warn('[notifyOwnersOfStockRequest] No owner/admin Telegram chat IDs are configured. Set OWNER_TELEGRAM_CHAT_ID or link an active OWNER/ADMIN employee chat.');
+    return;
+  }
   const items = (request.items || []).map((item: any) =>
     `• ${item.productName} — ${item.quantity} шт. (в системе: ${item.stockAtRequest})`
-  ).join('\\n');
-  const message = `⚠️ <b>Заявка с сайта: проверить наличие</b>\\n\\n` +
-    `🧾 <b>Заявка:</b> <code>${request.requestId}</code>\\n` +
-    `👤 <b>Клиент:</b> ${request.customerName}\\n` +
-    `📞 <b>Телефон:</b> ${request.customerPhone}\\n` +
-    `📦 <b>Получение:</b> ${request.orderType === 'pickup' ? 'Самовывоз' : 'Доставка'}\\n` +
-    (request.deliveryAddress ? `📍 <b>Адрес:</b> ${request.deliveryAddress}\\n` : '') +
-    `🛒 <b>Товары:</b>\\n${items}\\n` +
-    (request.comment ? `💬 <b>Комментарий:</b> ${request.comment}\\n` : '') +
-    `\\nНаличие не подтверждено. Не списываем товар и не считаем заявку продажей.`;
+  ).join('\n');
+  const message = `⚠️ <b>Новая заявка с сайта — проверить наличие</b>\n\n` +
+    `🧾 <b>Заявка:</b> <code>${request.orderId || request.id || request.requestId}</code>\n` +
+    `👤 <b>Клиент:</b> ${request.customerName}\n` +
+    `📞 <b>Телефон:</b> ${request.customerPhone}\n` +
+    `📦 <b>Получение:</b> ${request.orderType === 'pickup' ? 'Самовывоз' : 'Доставка'}\n` +
+    (request.deliveryAddress ? `📍 <b>Адрес:</b> ${request.deliveryAddress}\n` : '') +
+    `🛒 <b>Товары:</b>\n${items}\n` +
+    (request.comment ? `💬 <b>Комментарий:</b> ${request.comment}\n` : '') +
+    `\nНаличие ещё не подтверждено. Проверьте остатки в системе и фактическое наличие товара.`;
   await Promise.all(chatIds.map(chatId => sendTelegramMessage(internalToken, chatId, message)));
 }

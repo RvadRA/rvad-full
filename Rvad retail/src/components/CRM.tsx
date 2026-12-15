@@ -314,7 +314,7 @@ export default function CRM({
           setInvoiceSupplierName('');
           setImportFeedback('Поставщик в документе не распознан. Выберите его вручную перед проведением накладной.');
         }
-        setImportFeedback(`✅ Файл "${file.name}" успешно распознан ИИ! Загружено позиций: ${parsedData.items.length}`);
+        setImportFeedback(`✅ Файл "${file.name}" распознан. Поставщик: ${parsedData.supplierName || 'не определён — выберите вручную'}. Позиций: ${itemsWithExits.length}. Проверьте поставщика перед проведением.`);
       } else {
         setImportFeedback(`⚠️ ИИ-обработка завершилась без результатов. Убедитесь, что таблица товаров видна на снимке.`);
       }

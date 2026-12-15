@@ -12,7 +12,7 @@ const router = Router();
 const catalogUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
 const normalizeCatalogText = (value: string) => value.toLocaleLowerCase('ru').replace(/[ё]/g, 'е').replace(/[^a-zа-я0-9]+/gi, ' ').trim();
 const parseCatalogNumber = (value: unknown): number => {
-  const normalized = String(value ?? '').replace(/[\\u00a0\\s]/g, '').replace(/[₽рР]/g, '').replace(',', '.');
+  const normalized = String(value ?? '').replace(/\s/g, '').replace(/[₽рР]/g, '').replace(',', '.');
   const parsed = Number(normalized);
   return Number.isFinite(parsed) ? parsed : 0;
 };

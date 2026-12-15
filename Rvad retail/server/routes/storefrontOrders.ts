@@ -16,12 +16,15 @@ import {
   stockCorrectionLogs,
   securityAuditLogs,
   debtPayments,
+  storefrontStockRequests,
 } from '../db/schema';
 import { and, desc, eq, gte, sql } from 'drizzle-orm';
 import jwt from 'jsonwebtoken';
 
 const router = Router();
-import { notifyOwnersOfNewOrder } from '../telegram/internal';
+import { notifyOwnersOfNewOrder, notifyOwnersOfStockRequest, sendTelegramMessage } from '../telegram/internal';
+import { requireAuth } from '../middleware/requireAuth';
+import { UserRole } from '../../src/types';
 
 const JWT_SECRET =
   process.env.JWT_SECRET ||
@@ -126,7 +129,9 @@ router.post('/', requireCustomerAuth, async (req: any, res) => {
         priceBuy: number;
         priceSell: number;
         discountPercent: number;
+        stockAtRequest: number;
       }[] = [];
+      const unavailableItems: { productId: string; productName: string; quantity: number; stockAtRequest: number; priceSell: number }[] = [];
 
       for (const item of normalizedItems) {
         const { productId, quantity } = item;
@@ -147,9 +152,7 @@ router.post('/', requireCustomerAuth, async (req: any, res) => {
         const product = prodList[0];
 
         if (product.stock < quantity) {
-          throw new Error(
-            `Недостаточно товара «${product.name}» на складе. Доступно: ${product.stock}`
-          );
+          unavailableItems.push({ productId: product.id, productName: product.name, quantity, stockAtRequest: product.stock, priceSell: product.priceSell });
         }
 
         totalPriceBuy += product.priceBuy * quantity;
@@ -162,7 +165,59 @@ router.post('/', requireCustomerAuth, async (req: any, res) => {
           priceBuy: product.priceBuy,
           priceSell: product.priceSell,
           discountPercent,
+          stockAtRequest: product.stock,
         });
+      }
+
+      // If the database stock is short, save a stock-check request instead of a sale.
+      // Do not deduct inventory, update customer debt, or create a sale transaction.
+      if (unavailableItems.length > 0) {
+        const requestId = `sr-${Date.now()}-${Math.floor(100 + Math.random() * 900)}`;
+        const totalPrice = enrichedItems.reduce((sum, item) => sum + item.priceSell * item.quantity, 0);
+        const createdAt = new Date();
+        await tx.insert(storefrontStockRequests).values({
+          id: requestId,
+          customerId,
+          customerName: customer.name,
+          customerPhone: customer.phone,
+          items: enrichedItems.map(item => ({
+            productId: item.productId,
+            productName: item.productName,
+            quantity: item.quantity,
+            stockAtRequest: item.stockAtRequest,
+            priceSell: item.priceSell,
+          })),
+          totalPrice,
+          orderType,
+          deliveryAddress: orderType === 'delivery' ? deliveryAddress : null,
+          comment: comment || null,
+          paymentMethod,
+          status: 'PENDING',
+          createdAt,
+          updatedAt: createdAt,
+        });
+        await tx.insert(securityAuditLogs).values({
+          id: `aud-${requestId}`,
+          timestamp: createdAt,
+          role: 'CASHIER',
+          userName: `Storefront: ${name}`,
+          action: 'Онлайн-заявка: требуется проверка наличия',
+          details: `Заявка ${requestId}; клиент ${name}; товаров с недостаточным системным остатком: ${unavailableItems.map(item => item.productName).join(', ')}. Продажа и списание не выполнялись.`,
+          severity: 'WARNING',
+        });
+        return {
+          kind: 'stock_request' as const,
+          orderId: requestId,
+          finalPrice: totalPrice,
+          itemCount: enrichedItems.length,
+          orderType,
+          paymentMethod,
+          timestamp: createdAt.toISOString(),
+          phoneNumber: customer.phone,
+          customerName: customer.name,
+          customerPhone: customer.phone,
+          items: enrichedItems.map(item => ({ productId: item.productId, productName: item.productName, quantity: item.quantity, priceSell: item.priceSell, stockAtRequest: item.stockAtRequest })),
+        };
       }
 
       const totalDiscount = Math.round((totalBeforeDiscount * discountPercent) / 100);
@@ -255,6 +310,7 @@ router.post('/', requireCustomerAuth, async (req: any, res) => {
       });
 
       return {
+        kind: 'sale' as const,
         orderId: saleId,
         finalPrice,
         discountApplied: discountPercent,
@@ -274,25 +330,24 @@ router.post('/', requireCustomerAuth, async (req: any, res) => {
       };
     });
 
-    // 7. Non-blocking Telegram notification to customer
-    sendOrderNotification(
-      result,
-      name,
-      customerId,
-      deliveryAddress,
-      comment,
-      CLIENT_BOT_TOKEN
-    );
+    if (result.kind === 'stock_request') {
+      // Owner notification is independent from the customer bot binding.
+      void notifyOwnersOfStockRequest(result);
+      if (CLIENT_BOT_TOKEN) {
+        const customerList = await db.select({ telegramChatId: customers.telegramChatId }).from(customers).where(eq(customers.id, customerId));
+        const chatId = customerList[0]?.telegramChatId;
+        if (chatId) {
+          void sendTelegramMessage(CLIENT_BOT_TOKEN, Number(chatId),
+            `📝 <b>Заявка принята на проверку наличия</b>\\n\\nНомер: <code>${result.orderId}</code>\\nМы уточним наличие товаров и свяжемся с вами. Оплата и списание со склада пока не выполнялись.`);
+        }
+      }
+      return res.status(202).json({ success: true, ...result, status: 'PENDING', requiresStockCheck: true, message: 'Заявка отправлена администратору для проверки наличия.' });
+    }
 
-    // 8. Non-blocking Telegram notification to owners
-    notifyOwnersOfNewOrder(
-      result,
-      name,
-      deliveryAddress,
-      comment
-    );
-
-    return res.status(201).json({ success: true, ...result });
+    // Confirmed in-stock orders continue through the existing atomic sale flow.
+    sendOrderNotification(result, name, customerId, deliveryAddress, comment, CLIENT_BOT_TOKEN);
+    notifyOwnersOfNewOrder(result, name, deliveryAddress, comment);
+    return res.status(201).json({ success: true, ...result, requiresStockCheck: false });
   } catch (error: any) {
     console.error('[storefrontOrders] POST error:', error.message);
 
@@ -302,6 +357,43 @@ router.post('/', requireCustomerAuth, async (req: any, res) => {
         .json({ error: 'DEBT_LIMIT_EXCEEDED', description: error.message });
     }
 
+    return res.status(500).json({ error: error.message });
+  }
+});
+
+// Admin queue: customer requests waiting for physical stock verification.
+router.get('/admin/stock-requests', requireAuth([UserRole.OWNER, UserRole.ADMIN]), async (_req: any, res) => {
+  try {
+    const requests = await db.select().from(storefrontStockRequests).orderBy(desc(storefrontStockRequests.createdAt));
+    return res.json(requests);
+  } catch (error: any) {
+    return res.status(500).json({ error: error.message });
+  }
+});
+
+router.patch('/admin/stock-requests/:id', requireAuth([UserRole.OWNER, UserRole.ADMIN]), async (req: any, res) => {
+  const { status, adminNote } = req.body;
+  if (!['CONFIRMED', 'REJECTED'].includes(status)) return res.status(400).json({ error: 'Статус должен быть CONFIRMED или REJECTED.' });
+  try {
+    const updated = await db.update(storefrontStockRequests)
+      .set({ status, adminNote: typeof adminNote === 'string' ? adminNote.slice(0, 1000) : null, updatedAt: new Date() })
+      .where(eq(storefrontStockRequests.id, req.params.id))
+      .returning();
+    if (!updated.length) return res.status(404).json({ error: 'Заявка не найдена.' });
+    const request = updated[0];
+    const clientBotToken = process.env.TELEGRAM_BOT_TOKEN_CLIENT;
+    if (clientBotToken) {
+      const customer = await db.select({ telegramChatId: customers.telegramChatId }).from(customers).where(eq(customers.id, request.customerId));
+      const chatId = customer[0]?.telegramChatId;
+      if (chatId) {
+        const statusText = status === 'CONFIRMED'
+          ? 'Администратор подтвердил наличие. Магазин свяжется с вами для завершения заказа.'
+          : 'К сожалению, администратор подтвердил, что товара сейчас нет в наличии. Магазин свяжется с вами.';
+        void sendTelegramMessage(clientBotToken, Number(chatId), `🔔 <b>Обновление по заявке ${request.id}</b>\\n\\n${statusText}`);
+      }
+    }
+    return res.json(request);
+  } catch (error: any) {
     return res.status(500).json({ error: error.message });
   }
 });
@@ -317,8 +409,44 @@ router.get('/', requireCustomerAuth, async (req: any, res) => {
       .from(saleTransactions)
       .where(eq(saleTransactions.customerId, customerId))
       .orderBy(desc(saleTransactions.timestamp));
+    const stockRequests = await db
+      .select()
+      .from(storefrontStockRequests)
+      .where(eq(storefrontStockRequests.customerId, customerId))
+      .orderBy(desc(storefrontStockRequests.createdAt));
 
-    return res.json(orders);
+    const mappedRequests = stockRequests.map(request => ({
+      id: request.id,
+      timestamp: request.createdAt,
+      cashierName: 'Storefront: ' + request.customerName,
+      items: request.items.map(item => ({
+        productId: item.productId,
+        productName: item.productName,
+        quantity: item.quantity,
+        priceSell: item.priceSell,
+        priceBuy: 0,
+        discountPercent: 0,
+      })),
+      totalPriceBuy: 0,
+      totalBeforeDiscount: request.totalPrice,
+      totalDiscount: 0,
+      finalPrice: request.totalPrice,
+      paymentMethod: request.paymentMethod,
+      paidCash: 0,
+      paidCard: 0,
+      paidDebt: 0,
+      customerId: request.customerId,
+      status: request.status === 'REJECTED' ? 'cancelled' : 'processing',
+      orderType: request.orderType,
+      deliveryAddress: request.deliveryAddress,
+      comment: request.comment,
+      requiresStockCheck: true,
+      stockRequestStatus: request.status,
+      adminNote: request.adminNote,
+    }));
+    return res.json([...orders, ...mappedRequests].sort((a: any, b: any) =>
+      new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime()
+    ));
   } catch (error: any) {
     console.error('[storefrontOrders] GET history error:', error.message);
     return res.status(500).json({ error: error.message });

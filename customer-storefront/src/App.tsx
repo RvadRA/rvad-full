@@ -525,6 +525,9 @@ export default function App() {
           date: new Date(o.timestamp).toLocaleString('ru-RU'),
           status: (o.status || 'processing') as Order['status'],
           total: o.finalPrice,
+          requiresStockCheck: Boolean(o.requiresStockCheck),
+          stockRequestStatus: o.stockRequestStatus,
+          adminNote: o.adminNote,
           cashierName: o.cashierName || '',
           orderType: o.orderType || o.order_type,
           deliveryAddress: o.deliveryAddress || o.delivery_address,
@@ -1009,20 +1012,8 @@ export default function App() {
     });
   };
 
-  // Cart actions with crisp sounds
+  // Products with zero ERP stock can still be requested; the server routes these orders to admin verification.
   const addToCart = (product: Product) => {
-    const currentQuantity = cart.find(item => item.id === product.id)?.quantity ?? 0;
-    const availableStock = product.stock ?? 0;
-    if (availableStock <= currentQuantity) {
-      addToast(
-        availableStock <= 0
-          ? 'Товар временно отсутствует на складе.'
-          : `Доступно только ${availableStock} шт.`,
-        'warning'
-      );
-      return;
-    }
-
     SoundEngine.playChime();
     setCart(prev => {
       const existing = prev.find(item => item.id === product.id);
@@ -1034,13 +1025,6 @@ export default function App() {
   };
 
   const updateQuantity = (id: string, delta: number) => {
-    const product = productsData.find(item => item.id === id);
-    const currentQuantity = cart.find(item => item.id === id)?.quantity ?? 0;
-    if (delta > 0 && currentQuantity >= (product?.stock ?? 0)) {
-      addToast('Достигнуто максимальное количество товара на складе.', 'warning');
-      return;
-    }
-
     SoundEngine.playTick();
     setCart(prev => prev.map(item => {
       if (item.id === id) {
@@ -1063,12 +1047,7 @@ export default function App() {
         }
         const existing = updated.find(item => item.id === orderItem.id);
         const currentQuantity = existing?.quantity ?? 0;
-        const available = Math.max(0, prod.stock ?? 0);
-        const quantityToAdd = Math.min(orderItem.quantity, Math.max(0, available - currentQuantity));
-        if (quantityToAdd <= 0) {
-          skipped += 1;
-          return;
-        }
+        const quantityToAdd = orderItem.quantity;
         if (existing) existing.quantity += quantityToAdd;
         else updated.push({ ...prod, quantity: quantityToAdd });
         if (quantityToAdd < orderItem.quantity) skipped += 1;
@@ -1077,7 +1056,7 @@ export default function App() {
     });
     SoundEngine.playSuccess();
     setQuickOrderNotice(skipped
-      ? `Повтор заказа ${order.id}: часть товаров недоступна или ограничена остатком.`
+      ? `Повтор заказа ${order.id}: некоторые товары больше не найдены в каталоге.`
       : `Товары из заказа ${order.id} добавлены в корзину!`);
     setActiveTab('cart');
     setTimeout(() => setQuickOrderNotice(null), 4000);
@@ -1093,12 +1072,8 @@ export default function App() {
     );
 
     if (matchedProd) {
-      const currentQuantity = cart.find(item => item.id === matchedProd.id)?.quantity ?? 0;
-      const available = Math.max(0, matchedProd.stock ?? 0);
-      if (!Number.isInteger(quickArticleQty) || quickArticleQty < 1 || quickArticleQty + currentQuantity > available) {
-        setQuickOrderNotice(available <= currentQuantity
-          ? 'Товар отсутствует на складе или уже достигнут лимит.'
-          : `Доступно для добавления: ${available - currentQuantity} шт.`);
+      if (!Number.isInteger(quickArticleQty) || quickArticleQty < 1) {
+        setQuickOrderNotice('Укажите корректное количество товара.');
         return;
       }
       SoundEngine.playSuccess();
@@ -1234,6 +1209,8 @@ export default function App() {
         date: 'Сегодня, ' + new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }),
         status: 'processing',
         total: result.finalPrice,
+        requiresStockCheck: Boolean(result.requiresStockCheck),
+        stockRequestStatus: result.requiresStockCheck ? 'PENDING' : undefined,
         cashierName: 'Storefront: ' + (currentUser?.name || ''),
         paymentMethod: paymentMethod,
         items: cart.map(item => ({
@@ -1248,12 +1225,20 @@ export default function App() {
       setCart([]);
       setPaymentMethod('CASH');
       setActiveTab('success');
-      addToast(`Заказ ${result.orderId} успешно оформлен!`, 'success', result.orderId);
+      addToast(
+        result.requiresStockCheck
+          ? `Заявка ${result.orderId} отправлена администратору на проверку наличия.`
+          : `Заказ ${result.orderId} успешно оформлен!`,
+        'success',
+        result.orderId
+      );
 
       const timestamp = new Date().toLocaleTimeString('ru-RU');
       setSystemLogs(prev => [
-        `[${timestamp}] [ORDER] Заказ ${result.orderId} создан в базе Rvad retail. Сумма: ${formatPrice(result.finalPrice)}`,
-        `[${timestamp}] [STOCK] Списание товаров со склада выполнено автоматически.`,
+        `[${timestamp}] [ORDER] ${result.requiresStockCheck ? 'Заявка на проверку наличия' : 'Заказ'} ${result.orderId} сохранена. Сумма: ${formatPrice(result.finalPrice)}`,
+        result.requiresStockCheck
+          ? `[${timestamp}] [STOCK] Списание не выполнялось. Ожидается проверка администратором.`
+          : `[${timestamp}] [STOCK] Списание товаров со склада выполнено автоматически.`,
         ...prev,
       ]);
     } catch (err: any) {
@@ -1798,11 +1783,10 @@ export default function App() {
                         <button 
                           type="button"
                           onClick={() => addToCart(product)}
-                          disabled={(product.stock ?? 0) <= 0}
-                          aria-label={(product.stock ?? 0) <= 0 ? 'Нет в наличии' : `Добавить ${product.name} в корзину`}
-                          className={`w-8 sm:w-9 h-8 sm:h-9 rounded-full flex items-center justify-center transition-all active:scale-90 hover:opacity-95 shrink-0 shadow-sm disabled:cursor-not-allowed disabled:opacity-40 ${t.accentBgClass} ${t.accentTextClass}`}
+                          aria-label={`Добавить ${product.name} в корзину`}
+                          className={`w-8 sm:w-9 h-8 sm:h-9 rounded-full flex items-center justify-center transition-all active:scale-90 hover:opacity-95 shrink-0 shadow-sm ${t.accentBgClass} ${t.accentTextClass}`}
                         >
-                          {(product.stock ?? 0) <= 0 ? <X className="w-4 sm:w-5 h-4 sm:h-5" /> : <Plus className="w-4 sm:w-5 h-4 sm:h-5" />}
+                          <Plus className="w-4 sm:w-5 h-4 sm:h-5" />
                         </button>
                       )}
                     </div>
@@ -1949,7 +1933,13 @@ export default function App() {
         ) : (
           filteredOrders.map(order => {
             const isOnline = order.orderType === 'delivery' || order.orderType === 'pickup' || !!(order.cashierName && (order.cashierName.startsWith('Storefront:') || order.cashierName.includes('Storefront')));
-            const statusInfo = isOnline ? getStatusDetails(order.status, order.orderType) : { label: 'Выдан (Касса)', step: 0, color: 'text-emerald-600 dark:text-emerald-450', bg: 'bg-emerald-500' };
+            const statusInfo = order.requiresStockCheck && order.stockRequestStatus === 'PENDING'
+              ? { label: 'Проверяем наличие', step: 1, color: 'text-amber-600 dark:text-amber-400', bg: 'bg-amber-500' }
+              : order.requiresStockCheck && order.stockRequestStatus === 'CONFIRMED'
+                ? { label: 'Наличие подтверждено', step: 1, color: 'text-emerald-600 dark:text-emerald-400', bg: 'bg-emerald-500' }
+                : order.requiresStockCheck && order.stockRequestStatus === 'REJECTED'
+                  ? { label: 'Нет в наличии', step: 0, color: 'text-red-600 dark:text-red-400', bg: 'bg-red-500' }
+                  : isOnline ? getStatusDetails(order.status, order.orderType) : { label: 'Выдан (Касса)', step: 0, color: 'text-emerald-600 dark:text-emerald-450', bg: 'bg-emerald-500' };
             
             return (
              <div key={order.id} className={`rounded-3xl shadow-sm border overflow-hidden transition-shadow hover:shadow-md ${t.cardClass}`}>
@@ -2589,7 +2579,7 @@ export default function App() {
       <div>
         <h2 className={`text-3xl font-black tracking-tight mb-3 ${t.textClass}`}>Заявка принята!</h2>
         <p className={`font-semibold text-sm leading-relaxed ${t.mutedTextClass}`}>
-          Ваш заказ успешно отправлен на склад комплектации. Отслеживание доступно в личном кабинете.
+          {ordersList[0]?.id === orderNumber && (ordersList[0] as any)?.requiresStockCheck ? 'Заявка отправлена администратору. Он проверит фактическое наличие товара и свяжется с вами. Оплата и списание со склада пока не выполнялись.' : 'Ваш заказ успешно отправлен на склад комплектации. Отслеживание доступно в личном кабинете.'}
         </p>
       </div>
       <div className={`rounded-3xl w-full p-6 shadow-sm border ${t.cardClass}`}>

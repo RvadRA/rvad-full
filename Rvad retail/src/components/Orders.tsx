@@ -5,7 +5,7 @@ import {
   ChevronDown, ChevronUp, Coins, CreditCard, 
   User, RefreshCw, FileText, Truck, Store 
 } from 'lucide-react';
-import { useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 
 interface OrdersProps {
   sales: SaleTransaction[];
@@ -19,6 +19,32 @@ export default function Orders({ sales, customers, products }: OrdersProps) {
   const [filterSource, setFilterSource] = useState<'all' | 'online' | 'pos'>('all');
   const [filterPayment, setFilterPayment] = useState<'all' | 'CASH' | 'CARD' | 'DEBT' | 'SPLIT'>('all');
   const [expandedOrderId, setExpandedOrderId] = useState<string | null>(null);
+  const stockRequestsQuery = useQuery({
+    queryKey: ['storefront-stock-requests'],
+    queryFn: async () => {
+      const token = localStorage.getItem('jwt_token');
+      const response = await fetch('/api/storefront/orders/admin/stock-requests', {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      });
+      if (!response.ok) throw new Error('Не удалось загрузить заявки на проверку наличия.');
+      return response.json();
+    },
+    refetchInterval: 15000,
+  });
+  const updateStockRequest = async (id: string, status: 'CONFIRMED' | 'REJECTED') => {
+    const token = localStorage.getItem('jwt_token');
+    const response = await fetch(`/api/storefront/orders/admin/stock-requests/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+      body: JSON.stringify({ status }),
+    });
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({}));
+      alert(error.error || 'Не удалось обновить заявку.');
+      return;
+    }
+    queryClient.invalidateQueries({ queryKey: ['storefront-stock-requests'] });
+  };
 
   // Helper to determine if transaction was made online via storefront
   const isOnlineOrder = (sale: SaleTransaction) => {
@@ -82,6 +108,46 @@ export default function Orders({ sales, customers, products }: OrdersProps) {
 
   return (
     <div className="space-y-6">
+      {/* Customer requests requiring physical stock verification */}
+      <section className="bg-[#161920] p-5 rounded-2xl border border-amber-500/30 shadow-lg space-y-3">
+        <div className="flex items-center justify-between gap-3">
+          <h3 className="text-sm font-bold text-amber-300">Заявки с сайта — проверить наличие</h3>
+          <span className="text-xs font-mono text-amber-200">{(stockRequestsQuery.data || []).filter((item: any) => item.status === 'PENDING').length} ожидают</span>
+        </div>
+        {stockRequestsQuery.isLoading ? (
+          <p className="text-xs text-slate-400">Загрузка заявок…</p>
+        ) : stockRequestsQuery.isError ? (
+          <p className="text-xs text-rose-300">Не удалось загрузить заявки. Проверьте права доступа и подключение.</p>
+        ) : (stockRequestsQuery.data || []).filter((item: any) => item.status === 'PENDING').length === 0 ? (
+          <p className="text-xs text-slate-500">Новых заявок на проверку наличия нет.</p>
+        ) : (
+          <div className="space-y-3">
+            {(stockRequestsQuery.data || []).filter((item: any) => item.status === 'PENDING').map((request: any) => (
+              <div key={request.id} className="rounded-xl border border-slate-700 bg-[#1C1E26] p-3 space-y-2">
+                <div className="flex flex-wrap justify-between gap-2">
+                  <div>
+                    <p className="text-xs font-bold text-white">Заявка {request.id}</p>
+                    <p className="text-[10px] text-slate-400">{new Date(request.createdAt).toLocaleString('ru-RU')} · {request.customerName} · {request.customerPhone}</p>
+                  </div>
+                  <span className="text-[10px] font-bold text-amber-300">Нужна проверка</span>
+                </div>
+                <div className="text-xs text-slate-300 space-y-1">
+                  {(request.items || []).map((item: any) => (
+                    <p key={item.productId}>{item.productName} — {item.quantity} шт. <span className="text-amber-300">(остаток в системе: {item.stockAtRequest})</span></p>
+                  ))}
+                </div>
+                <p className="text-[10px] text-slate-400">{request.orderType === 'pickup' ? 'Самовывоз' : 'Доставка'}{request.deliveryAddress ? ` · ${request.deliveryAddress}` : ''}</p>
+                {request.comment && <p className="text-[10px] text-slate-400">Комментарий: {request.comment}</p>}
+                <div className="flex flex-wrap gap-2 pt-1">
+                  <button type="button" onClick={() => updateStockRequest(request.id, 'CONFIRMED')} className="px-3 py-2 rounded-lg bg-emerald-600 text-white text-[10px] font-bold">Наличие подтверждено</button>
+                  <button type="button" onClick={() => updateStockRequest(request.id, 'REJECTED')} className="px-3 py-2 rounded-lg bg-rose-600/20 text-rose-300 border border-rose-500/30 text-[10px] font-bold">Товара нет</button>
+                </div>
+                <p className="text-[10px] text-slate-500">Подтверждение заявки не списывает товар и не создаёт продажу. После проверки оформите продажу через кассу.</p>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
       {/* Overview Cards */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         <div className="bg-[#161920] p-5 rounded-2xl border border-slate-800/80 shadow-lg">

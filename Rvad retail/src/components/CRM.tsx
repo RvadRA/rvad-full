@@ -381,6 +381,34 @@ export default function CRM({
     }
     const verifiedSupplierId = verifiedSupplier.id;
 
+    // Refresh the product catalog before any writes to catch stale/duplicate barcodes.
+    let latestProducts: Product[];
+    try {
+      latestProducts = await api.products.list();
+    } catch (error: any) {
+      alert(`Не удалось проверить существующие товары: ${error.message || error}. Накладная не проведена.`);
+      return;
+    }
+    const normalizedForMatch = (value: string) => value.toLocaleLowerCase('ru').replace(/[ё]/g, 'е').replace(/[^\\p{L}\\p{N}]+/gu, ' ').trim();
+    const reservedCodes = new Set(latestProducts.map(product => product.barcode).filter(Boolean));
+    const checkedDraftItems = draftItems.map(item => {
+      const currentCode = item.barcode?.trim() || '';
+      const owner = currentCode ? latestProducts.find(product => product.barcode === currentCode) : undefined;
+      if (owner && normalizedForMatch(owner.name) !== normalizedForMatch(item.name)) {
+        if (currentCode.startsWith('200')) {
+          const replacementCode = createUniqueDraftBarcode(reservedCodes);
+          return { ...item, barcode: replacementCode, isNew: true };
+        }
+        throw new Error(`Штрихкод ${currentCode} уже принадлежит товару «${owner.name}», а не «${item.name}». Проверьте код в предварительном списке.`);
+      }
+      return item;
+    });
+    if (checkedDraftItems.some((item, index) => item.barcode !== draftItems[index].barcode)) {
+      setDraftItems(checkedDraftItems);
+      alert('Обнаружены повторно использованные внутренние штрихкоды. Они заменены новыми. Проверьте список и нажмите «Провести накладную» ещё раз.');
+      return;
+    }
+
     const normalizeName = (value: string) => value
       .toLocaleLowerCase('ru')
       .replace(/[ё]/g, 'е')
@@ -454,7 +482,7 @@ export default function CRM({
         }
 
         const normalizedItemName = normalizeName(item.name);
-        const matched = products.find(p =>
+        const matched = latestProducts.find(p =>
           (barcodeToUse && p.barcode === barcodeToUse) ||
           normalizeName(p.name) === normalizedItemName
         );
@@ -604,7 +632,7 @@ export default function CRM({
         const refreshedSuppliers = await api.suppliers.list();
         const normalizeSupplier = (value: string) => value.toLocaleLowerCase('ru').replace(/[ё]/g, 'е').replace(/[^\\p{L}\\p{N}]+/gu, ' ').trim();
         const createdSupplier = refreshedSuppliers.find(s => normalizeSupplier(s.company || '') === normalizeSupplier(supCompany) || normalizeSupplier(s.name || '') === normalizeSupplier(supCompany));
-        if (createdSupplier) { setProcureSupplierId(createdSupplier.id); setImportFeedback(`Поставщик «${createdSupplier.company || createdSupplier.name}» добавлен и выбран.`); }
+        if (createdSupplier) { setProcureSupplierId(createdSupplier.id); setInvoiceSupplierNeedsSelection(false); setImportFeedback(`Поставщик «${createdSupplier.company || createdSupplier.name}» добавлен и выбран.`); }
       }
     }
     setSupName('');

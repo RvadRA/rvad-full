@@ -7,6 +7,7 @@ import { products, stockCorrectionLogs, securityAuditLogs, suppliers, categories
 import { eq, ilike, and, or } from 'drizzle-orm';
 import { requireAuth } from '../middleware/requireAuth';
 import { UserRole } from '../../src/types';
+import { categorizeCatalogItems } from './ai';
 
 const router = Router();
 const catalogUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
@@ -84,6 +85,10 @@ router.post('/import-catalog', requireAuth([UserRole.OWNER, UserRole.ADMIN]), ca
       }
     }
     if (parsedRows.length === 0) return res.status(422).json({ error: 'Не найдена таблица с колонками поставщика, товара, общего количества и общей суммы закупок.' });
+    const currentCategories = await db.select().from(categories);
+    const categoryNames = currentCategories.map(category => category.name);
+    const aiCategories = await categorizeCatalogItems(parsedRows.map(row => row.name), categoryNames);
+
     const summary = await db.transaction(async tx => {
       const existingSuppliers = await tx.select().from(suppliers);
       const supplierMap = new Map<string, typeof existingSuppliers[number]>();
@@ -105,9 +110,27 @@ router.post('/import-catalog', requireAuth([UserRole.OWNER, UserRole.ADMIN]), ca
         }
         supplierIds.set(key, supplier.id);
       }
-      const categoryName = 'Импортированный каталог';
-      let [category] = await tx.select().from(categories).where(eq(categories.name, categoryName)).limit(1);
-      if (!category) [category] = await tx.insert(categories).values({ id: 'cat-' + randomUUID(), name: categoryName, skuPrefix: 'IMP' }).returning();
+      const categoryRows = await tx.select().from(categories);
+      const categoryMap = new Map(categoryRows.map(category => [normalizeCatalogText(category.name), category]));
+      const resolvedCategories = new Map<string, string>();
+      let categoriesCreated = 0;
+      for (const row of parsedRows) {
+        const proposedName = aiCategories.get(row.name);
+        if (!proposedName) throw new Error('ИИ не определил категорию для товара: ' + row.name);
+        const normalized = normalizeCatalogText(proposedName);
+        let category = categoryMap.get(normalized);
+        if (!category) {
+          const [createdCategory] = await tx.insert(categories).values({
+            id: 'cat-' + randomUUID(),
+            name: proposedName,
+            skuPrefix: 'CAT',
+          }).returning();
+          category = createdCategory;
+          categoryMap.set(normalizeCatalogText(createdCategory.name), createdCategory);
+          categoriesCreated++;
+        }
+        resolvedCategories.set(row.name, category.name);
+      }
       const existingProducts = await tx.select().from(products);
       const productMap = new Map(existingProducts.map(product => [normalizeCatalogText(product.name), product]));
       const reservedBarcodes = new Set(existingProducts.map(product => product.barcode));
@@ -121,7 +144,7 @@ router.post('/import-catalog', requireAuth([UserRole.OWNER, UserRole.ADMIN]), ca
         const priceSell = Math.round(priceBuy * 1.25);
         const existing = productMap.get(key);
         if (existing) {
-          await tx.update(products).set({ priceBuy, priceSell, supplierId, unit: row.unit }).where(eq(products.id, existing.id));
+          await tx.update(products).set({ priceBuy, priceSell, supplierId, unit: row.unit, category: resolvedCategories.get(row.name)! }).where(eq(products.id, existing.id));
           productsUpdated++;
           continue;
         }
@@ -129,7 +152,7 @@ router.post('/import-catalog', requireAuth([UserRole.OWNER, UserRole.ADMIN]), ca
         do { barcode = '200' + String(Math.floor(Math.random() * 10000000000)).padStart(10, '0'); } while (reservedBarcodes.has(barcode));
         reservedBarcodes.add(barcode);
         const created = {
-          id: 'prod-' + randomUUID(), name: row.name, barcode, category: category.name,
+          id: 'prod-' + randomUUID(), name: row.name, barcode, category: resolvedCategories.get(row.name)!,
           sku: 'IMP-' + randomUUID().slice(0, 8).toUpperCase(), imageUrl: null,
           priceBuy, priceSell, priceWholesale: null, stock: 0, minStock: 0, unit: row.unit,
           supplierId, responsibleEmployeeId: null, originalPriceSell: null, isPromo: false, promoLabel: null,
@@ -144,7 +167,7 @@ router.post('/import-catalog', requireAuth([UserRole.OWNER, UserRole.ADMIN]), ca
         details: 'Файл ' + req.file!.originalname + ': создано товаров ' + productsCreated + ', обновлено ' + productsUpdated + ', поставщиков создано ' + suppliersCreated + '. Исторические количества не добавлялись на склад.',
         severity: 'INFO',
       });
-      return { rowsRead: parsedRows.length, suppliersCreated, productsCreated, productsUpdated, category: category.name };
+      return { rowsRead: parsedRows.length, suppliersCreated, productsCreated, productsUpdated, categoriesCreated, categories: Array.from(new Set(resolvedCategories.values())) };
     });
     return res.json({ success: true, ...summary, markupPercent: 25, stockAdded: 0, note: 'Количество из сводной таблицы не считается текущим остатком. Для реального прихода используйте отдельную накладную.' });
   } catch (error: any) {

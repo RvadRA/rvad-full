@@ -113,7 +113,7 @@ export const storefrontStockRequests = pgTable('storefront_stock_requests', {
   deliveryAddress: text('delivery_address'),
   comment: text('comment'),
   paymentMethod: text('payment_method').$type<'CASH' | 'CARD' | 'DEBT'>().notNull(),
-  status: text('status').$type<'PENDING' | 'CONFIRMED' | 'REJECTED'>().default('PENDING').notNull(),
+  status: text('status').$type<'PENDING' | 'CONFIRMED' | 'REJECTED' | 'CANCELLED'>().default('PENDING').notNull(),
   adminNote: text('admin_note'),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),

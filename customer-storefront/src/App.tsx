@@ -1882,6 +1882,21 @@ export default function App() {
     }
   };
 
+  const handleCancelOrder = async (order: Order) => {
+    const confirmed = window.confirm('Отменить заказ №' + order.id + '? Если заказ уже собирается или передан курьеру, самостоятельная отмена недоступна.');
+    if (!confirmed) return;
+    const reason = window.prompt('Причина отмены (необязательно):') || '';
+    try {
+      await storefrontApi.cancelOrder(order.id, reason);
+      setOrdersList(prev => prev.map(item => item.id === order.id
+        ? { ...item, status: 'cancelled' as Order['status'], stockRequestStatus: item.requiresStockCheck ? 'CANCELLED' : item.stockRequestStatus }
+        : item));
+      addToast('Заказ отменён. История и остатки обновлены.', 'success');
+    } catch (error: any) {
+      addToast(error.message || 'Не удалось отменить заказ.', 'warning');
+    }
+  };
+
   const renderHistory = () => (
     <div className="max-w-3xl mx-auto px-4 md:px-6">
       <h2 className={`text-2xl font-bold tracking-tight mb-6 ${t.textClass}`}>История заказов</h2>
@@ -1933,7 +1948,9 @@ export default function App() {
         ) : (
           filteredOrders.map(order => {
             const isOnline = order.orderType === 'delivery' || order.orderType === 'pickup' || !!(order.cashierName && (order.cashierName.startsWith('Storefront:') || order.cashierName.includes('Storefront')));
-            const statusInfo = order.requiresStockCheck && order.stockRequestStatus === 'PENDING'
+            const statusInfo = order.status === 'cancelled'
+              ? getStatusDetails('cancelled', order.orderType)
+              : order.requiresStockCheck && order.stockRequestStatus === 'PENDING'
               ? { label: 'Проверяем наличие', step: 1, color: 'text-amber-600 dark:text-amber-400', bg: 'bg-amber-500' }
               : order.requiresStockCheck && order.stockRequestStatus === 'CONFIRMED'
                 ? { label: 'Наличие подтверждено', step: 1, color: 'text-emerald-600 dark:text-emerald-400', bg: 'bg-emerald-500' }
@@ -2008,6 +2025,14 @@ export default function App() {
                          >
                            Повторить заказ
                          </button>
+                         {(order.status === 'processing' || (order.requiresStockCheck && order.stockRequestStatus === 'PENDING')) && (
+                           <button
+                             onClick={() => handleCancelOrder(order)}
+                             className="px-3.5 py-1.5 rounded-xl text-xs font-bold uppercase tracking-wider text-rose-600 bg-rose-500/10 hover:bg-rose-500/20 transition-all"
+                           >
+                             Отменить заказ
+                           </button>
+                         )}
                        </div>
                        
                        <div className="space-y-3.5">

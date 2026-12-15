@@ -22,7 +22,7 @@ import { and, desc, eq, gte, sql } from 'drizzle-orm';
 import jwt from 'jsonwebtoken';
 
 const router = Router();
-import { notifyOwnersOfNewOrder, notifyOwnersOfStockRequest, sendTelegramMessage } from '../telegram/internal';
+import { notifyOwnersOfNewOrder, notifyOwnersOfStockRequest, notifyOwnersOfOrderCancellation, sendTelegramMessage } from '../telegram/internal';
 import { requireAuth } from '../middleware/requireAuth';
 import { UserRole } from '../../src/types';
 
@@ -524,6 +524,107 @@ router.patch('/admin/stock-requests/:id', requireAuth([UserRole.OWNER, UserRole.
   }
 });
 
+// ─── POST /api/storefront/orders/:id/cancel ──────────────────────────────────
+// Customers may cancel only before fulfilment starts (processing / stock check).
+router.post('/:id/cancel', requireCustomerAuth, async (req: any, res) => {
+  const { customerId, name } = req.customer;
+  const orderId = req.params.id;
+  const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim().slice(0, 500) : '';
+
+  try {
+    const result = await db.transaction(async (tx) => {
+      const requestRows = await tx.select().from(storefrontStockRequests)
+        .where(and(eq(storefrontStockRequests.id, orderId), eq(storefrontStockRequests.customerId, customerId)));
+      if (requestRows.length) {
+        const request = requestRows[0];
+        if (request.status !== 'PENDING') throw new Error('Эту заявку уже обработали. Обратитесь в магазин для отмены.');
+        const updated = await tx.update(storefrontStockRequests)
+          .set({ status: 'CANCELLED', adminNote: ['Отменено клиентом', reason].filter(Boolean).join(': ').slice(0, 1000), updatedAt: new Date() })
+          .where(and(eq(storefrontStockRequests.id, orderId), eq(storefrontStockRequests.status, 'PENDING')))
+          .returning();
+        if (!updated.length) throw new Error('Заявка уже изменилась. Обновите историю заказов.');
+        const cancelledAt = new Date();
+        await tx.insert(securityAuditLogs).values({
+          id: 'aud-cancel-' + orderId,
+          timestamp: cancelledAt,
+          role: 'CASHIER',
+          userName: 'Storefront: ' + name,
+          action: 'Клиент отменил интернет-заявку',
+          details: 'Заявка ' + orderId + ' отменена клиентом ' + name + '. Продажа и списание не выполнялись. Причина: ' + (reason || 'не указана'),
+          severity: 'WARNING',
+        });
+        return { kind: 'request' as const, id: orderId, customerName: name, reason, message: 'Заявка отменена. Продажа и списание не выполнялись.' };
+      }
+
+      const saleRows = await tx.select().from(saleTransactions)
+        .where(and(eq(saleTransactions.id, orderId), eq(saleTransactions.customerId, customerId)));
+      if (!saleRows.length) throw new Error('Заказ не найден.');
+      const sale = saleRows[0];
+      if (sale.status !== 'processing') throw new Error('Самостоятельная отмена доступна только до начала сборки. Обратитесь в магазин.');
+      const updatedSale = await tx.update(saleTransactions)
+        .set({ status: 'cancelled', comment: [sale.comment, 'Отменено клиентом' + (reason ? ': ' + reason : ''), (sale.paymentMethod === 'CASH' || sale.paymentMethod === 'CARD') ? 'Возврат оплаты требует подтверждения магазина' : ''].filter(Boolean).join(' · ') })
+        .where(and(eq(saleTransactions.id, orderId), eq(saleTransactions.customerId, customerId), eq(saleTransactions.status, 'processing')))
+        .returning();
+      if (!updatedSale.length) throw new Error('Заказ уже изменился. Обновите историю заказов.');
+
+      for (const item of sale.items) {
+        const productRows = await tx.select().from(products).where(eq(products.id, item.productId));
+        if (!productRows.length) throw new Error('Товар ' + item.productName + ' не найден. Отмена не выполнена.');
+        const oldStock = productRows[0].stock;
+        const newStock = oldStock + item.quantity;
+        await tx.update(products).set({ stock: newStock }).where(eq(products.id, item.productId));
+        await tx.insert(stockCorrectionLogs).values({
+          id: 'corr-cancel-' + orderId + '-' + item.productId,
+          productId: item.productId,
+          productName: item.productName,
+          oldStock,
+          newStock,
+          type: 'CORRECTION',
+          notes: 'Возврат на склад после отмены интернет-заказа ' + orderId,
+          cashierName: 'Storefront customer cancellation',
+          timestamp: new Date(),
+        });
+      }
+
+      if (sale.paymentMethod === 'DEBT' && sale.paidDebt > 0) {
+        const customerRows = await tx.select().from(customers).where(eq(customers.id, customerId));
+        if (customerRows.length) {
+          await tx.update(customers).set({ debt: Math.max(0, customerRows[0].debt - sale.paidDebt) }).where(eq(customers.id, customerId));
+        }
+      }
+
+      await tx.insert(securityAuditLogs).values({
+        id: 'aud-cancel-' + orderId,
+        timestamp: new Date(),
+        role: 'CASHIER',
+        userName: 'Storefront: ' + name,
+        action: 'Клиент отменил интернет-заказ',
+        details: 'Заказ ' + orderId + ' отменён клиентом. Товары возвращены на склад. Причина: ' + (reason || 'не указана') + (sale.paymentMethod === 'CASH' || sale.paymentMethod === 'CARD' ? '. Возврат денег должен подтвердить магазин.' : ''),
+        severity: 'WARNING',
+      });
+      return { kind: 'sale' as const, id: orderId, customerName: name, reason, finalPrice: sale.finalPrice, paymentMethod: sale.paymentMethod, message: 'Заказ отменён. Товары возвращены на склад.' };
+    });
+
+    void notifyOwnersOfOrderCancellation({
+      orderId,
+      customerName: result.customerName,
+      reason: result.reason,
+      orderKind: result.kind,
+      finalPrice: result.kind === 'sale' ? result.finalPrice : undefined,
+      paymentMethod: result.kind === 'sale' ? result.paymentMethod : undefined,
+    });
+
+    if (CLIENT_BOT_TOKEN) {
+      const customerRows = await db.select({ telegramChatId: customers.telegramChatId }).from(customers).where(eq(customers.id, customerId));
+      const chatId = customerRows[0]?.telegramChatId;
+      if (chatId) void sendTelegramMessage(CLIENT_BOT_TOKEN, Number(chatId), '❌ <b>Заказ отменён</b>\n\nНомер: <code>' + orderId + '</code>\n' + result.message);
+    }
+    return res.json({ success: true, ...result });
+  } catch (error: any) {
+    return res.status(error.message === 'Заказ не найден.' ? 404 : 409).json({ error: error.message });
+  }
+});
+
 // ─── GET /api/storefront/orders ─────────────────────────────────────────────
 // Returns the authenticated customer's full order history.
 router.get('/', requireCustomerAuth, async (req: any, res) => {
@@ -570,7 +671,7 @@ router.get('/', requireCustomerAuth, async (req: any, res) => {
       paidCard: 0,
       paidDebt: 0,
       customerId: request.customerId,
-      status: request.status === 'REJECTED' ? 'cancelled' : 'processing',
+      status: request.status === 'REJECTED' || request.status === 'CANCELLED' ? 'cancelled' : 'processing',
       orderType: request.orderType,
       deliveryAddress: request.deliveryAddress,
       comment: request.comment,

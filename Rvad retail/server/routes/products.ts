@@ -86,7 +86,11 @@ router.post('/import-catalog', requireAuth([UserRole.OWNER, UserRole.ADMIN]), ca
     if (parsedRows.length === 0) return res.status(422).json({ error: 'Не найдена таблица с колонками поставщика, товара, общего количества и общей суммы закупок.' });
     const summary = await db.transaction(async tx => {
       const existingSuppliers = await tx.select().from(suppliers);
-      const supplierMap = new Map(existingSuppliers.map(supplier => [normalizeCatalogText(supplier.company || supplier.name), supplier]));
+      const supplierMap = new Map<string, typeof existingSuppliers[number]>();
+      for (const supplier of existingSuppliers) {
+        supplierMap.set(normalizeCatalogText(supplier.company), supplier);
+        supplierMap.set(normalizeCatalogText(supplier.name), supplier);
+      }
       const supplierIds = new Map<string, string>();
       let suppliersCreated = 0;
       for (const row of parsedRows) {

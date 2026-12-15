@@ -567,7 +567,7 @@ export default function CRM({
       setSelectedTemplate('NONE');
     } catch (err: any) {
       console.error("Batch import error:", err);
-      alert(`Ошибка при импорте партии: ${err.message || err}`);
+      alert(`Импорт остановлен: ${err.message || err}\\n\\nУспело обработаться позиций: ${itemsProcessedCount}; новых товаров создано: ${newProductsRegistered}. Часть операций могла сохраниться. Не запускайте накладную повторно вслепую: обновите товары и проверьте историю поставщика.`);
     } finally {
       setIsParsing(false);
       setImportFeedback('');

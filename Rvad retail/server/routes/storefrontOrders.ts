@@ -190,23 +190,24 @@ router.post('/', requireCustomerAuth, async (req: any, res) => {
           .where(eq(products.id, item.productId));
 
         const product = prodSnapshot[0];
-        const newStock = product.stock - item.quantity;
-
         const stockUpdate = await tx
           .update(products)
           .set({ stock: sql`${products.stock} - ${item.quantity}` })
           .where(and(eq(products.id, item.productId), gte(products.stock, item.quantity)))
-          .returning({ id: products.id });
+          .returning({ id: products.id, stock: products.stock });
 
         if (stockUpdate.length === 0) {
           throw new Error(`Недостаточно товара «${item.productName}» на складе. Обновите корзину и повторите заказ.`);
         }
 
+        const newStock = stockUpdate[0].stock;
+        const oldStock = newStock + item.quantity;
+
         await tx.insert(stockCorrectionLogs).values({
           id: `corr-sf-${Date.now()}-${Math.floor(Math.random() * 9999)}`,
           productId: item.productId,
           productName: item.productName,
-          oldStock: product.stock,
+          oldStock,
           newStock,
           type: 'SALE',
           notes: `Интернет-заказ клиента ${name} (${

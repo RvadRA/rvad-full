@@ -439,6 +439,7 @@ export default function App() {
             categoryId: matchedCat ? matchedCat.id : 'all',
             unit: p.unit,
             article: p.sku,
+            stock: Number(p.stock ?? 0),
             isPromo: p.isPromo,
             promoLabel: p.promoLabel,
             originalPrice: p.originalPriceSell,
@@ -1010,6 +1011,18 @@ export default function App() {
 
   // Cart actions with crisp sounds
   const addToCart = (product: Product) => {
+    const currentQuantity = cart.find(item => item.id === product.id)?.quantity ?? 0;
+    const availableStock = product.stock ?? 0;
+    if (availableStock <= currentQuantity) {
+      addToast(
+        availableStock <= 0
+          ? 'Товар временно отсутствует на складе.'
+          : `Доступно только ${availableStock} шт.`,
+        'warning'
+      );
+      return;
+    }
+
     SoundEngine.playChime();
     setCart(prev => {
       const existing = prev.find(item => item.id === product.id);
@@ -1021,6 +1034,13 @@ export default function App() {
   };
 
   const updateQuantity = (id: string, delta: number) => {
+    const product = productsData.find(item => item.id === id);
+    const currentQuantity = cart.find(item => item.id === id)?.quantity ?? 0;
+    if (delta > 0 && currentQuantity >= (product?.stock ?? 0)) {
+      addToast('Достигнуто максимальное количество товара на складе.', 'warning');
+      return;
+    }
+
     SoundEngine.playTick();
     setCart(prev => prev.map(item => {
       if (item.id === id) {

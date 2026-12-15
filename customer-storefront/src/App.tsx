@@ -782,7 +782,7 @@ export default function App() {
                       Пожалуйста, перейдите в наш Telegram-бот, нажмите кнопку <b>СТАРТ</b> (для привязки телефона), после чего бот вышлет вам код сброса пароля:
                     </p>
                     <a
-                      href={`https://t.me/melochey_control_bot?start=reset_${authPhone.replace(/\D/g, '')}`}
+                      href={`https://t.me/my_zakup_tavar_bot?start=reset_${authPhone.replace(/\D/g, '')}`}
                       target="_blank"
                       rel="noopener noreferrer"
                       className="inline-flex items-center gap-1.5 px-4 py-2 bg-[#039be5] text-white rounded-xl text-xs font-bold hover:bg-[#0288d1] transition-all cursor-pointer"
@@ -2085,7 +2085,7 @@ export default function App() {
                   ]);
                 } else {
                   SoundEngine.playChime();
-                  window.open("https://t.me/melochey_control_bot?start=client_" + (currentUser ? currentUser.id : "cust-4"), "_blank");
+                  window.open("https://t.me/my_zakup_tavar_bot?start=client_" + (currentUser ? currentUser.id : "cust-4"), "_blank");
                   setTelegramStatus('connected');
                   const time = new Date().toLocaleTimeString('ru-RU');
                   setSystemLogs(prev => [
@@ -2981,7 +2981,7 @@ export default function App() {
             </div>
             
             <p className={`text-sm leading-relaxed ${t.mutedTextClass}`}>
-              Отправлен запрос на привязку к Telegram-боту <strong>@melochey_control_bot</strong>. Если окно не открылось, пожалуйста, перейдите в Telegram вручную.
+              Отправлен запрос на привязку к Telegram-боту <strong>@my_zakup_tavar_bot</strong>. Если окно не открылось, пожалуйста, перейдите в Telegram вручную.
             </p>
             <p className={`text-xs border-l-2 border-sky-400 pl-3 ${t.mutedTextClass}`}>
               После нажатия кнопки «Связать с ботом» — откроется Telegram. Нажмите START в боте. Ваш аккаунт будет привязан автоматически.

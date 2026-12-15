@@ -538,35 +538,43 @@ router.post('/:id/cancel', requireCustomerAuth, async (req: any, res) => {
     const result = await db.transaction(async (tx) => {
       const requestRows = await tx.select().from(storefrontStockRequests)
         .where(and(eq(storefrontStockRequests.id, orderId), eq(storefrontStockRequests.customerId, customerId)));
+      let saleLookupId = orderId;
       if (requestRows.length) {
         const request = requestRows[0];
-        if (request.status !== 'PENDING') throw new Error('Эту заявку уже обработали. Обратитесь в магазин для отмены.');
-        const updated = await tx.update(storefrontStockRequests)
-          .set({ status: 'CANCELLED', adminNote: ['Отменено клиентом', reason].filter(Boolean).join(': ').slice(0, 1000), updatedAt: new Date() })
-          .where(and(eq(storefrontStockRequests.id, orderId), eq(storefrontStockRequests.status, 'PENDING')))
-          .returning();
-        if (!updated.length) throw new Error('Заявка уже изменилась. Обновите историю заказов.');
-        const cancelledAt = new Date();
-        await tx.insert(securityAuditLogs).values({
-          id: 'aud-cancel-' + orderId,
-          timestamp: cancelledAt,
-          role: 'CASHIER',
-          userName: 'Storefront: ' + name,
-          action: 'Клиент отменил интернет-заявку',
-          details: 'Заявка ' + orderId + ' отменена клиентом ' + name + '. Продажа и списание не выполнялись. Причина: ' + (reason || 'не указана'),
-          severity: 'WARNING',
-        });
-        return { kind: 'request' as const, id: orderId, customerName: name, reason, message: 'Заявка отменена. Продажа и списание не выполнялись.' };
+        if (request.status === 'PENDING') {
+          const updated = await tx.update(storefrontStockRequests)
+            .set({ status: 'CANCELLED', adminNote: ['Отменено клиентом', reason].filter(Boolean).join(': ').slice(0, 1000), updatedAt: new Date() })
+            .where(and(eq(storefrontStockRequests.id, orderId), eq(storefrontStockRequests.status, 'PENDING')))
+            .returning();
+          if (!updated.length) throw new Error('Заявка уже изменилась. Обновите историю заказов.');
+          const cancelledAt = new Date();
+          await tx.insert(securityAuditLogs).values({
+            id: 'aud-cancel-' + orderId,
+            timestamp: cancelledAt,
+            role: 'CASHIER',
+            userName: 'Storefront: ' + name,
+            action: 'Клиент отменил интернет-заявку',
+            details: 'Заявка ' + orderId + ' отменена клиентом ' + name + '. Продажа и списание не выполнялись. Причина: ' + (reason || 'не указана'),
+            severity: 'WARNING',
+          });
+          return { kind: 'request' as const, id: orderId, customerName: name, reason, message: 'Заявка отменена. Продажа и списание не выполнялись.' };
+        }
+        if (request.status !== 'CONFIRMED') {
+          throw new Error('Эту заявку уже обработали. Обратитесь в магазин для отмены.');
+        }
+        // Confirmed stock-check requests are linked to the generated storefront sale.
+        // Cancel that sale through the same transactional stock/debt restoration flow.
+        saleLookupId = 'sf-' + request.id;
       }
 
       const saleRows = await tx.select().from(saleTransactions)
-        .where(and(eq(saleTransactions.id, orderId), eq(saleTransactions.customerId, customerId)));
-      if (!saleRows.length) throw new Error('Заказ не найден.');
+        .where(and(eq(saleTransactions.id, saleLookupId), eq(saleTransactions.customerId, customerId)));
+      if (!saleRows.length) throw new Error(requestRows.length ? 'Заявка подтверждена, но связанная онлайн-продажа не найдена. Для отмены обратитесь в магазин: возможно, продажа была оформлена отдельно через POS.' : 'Заказ не найден.');
       const sale = saleRows[0];
       if (sale.status !== 'processing') throw new Error('Самостоятельная отмена доступна только до начала сборки. Обратитесь в магазин.');
       const updatedSale = await tx.update(saleTransactions)
         .set({ status: 'cancelled', comment: [sale.comment, 'Отменено клиентом' + (reason ? ': ' + reason : ''), (sale.paymentMethod === 'CASH' || sale.paymentMethod === 'CARD') ? 'Возврат оплаты требует подтверждения магазина' : ''].filter(Boolean).join(' · ') })
-        .where(and(eq(saleTransactions.id, orderId), eq(saleTransactions.customerId, customerId), eq(saleTransactions.status, 'processing')))
+        .where(and(eq(saleTransactions.id, saleLookupId), eq(saleTransactions.customerId, customerId), eq(saleTransactions.status, 'processing')))
         .returning();
       if (!updatedSale.length) throw new Error('Заказ уже изменился. Обновите историю заказов.');
 

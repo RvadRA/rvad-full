@@ -374,27 +374,143 @@ router.get('/admin/stock-requests', requireAuth([UserRole.OWNER, UserRole.ADMIN]
 router.patch('/admin/stock-requests/:id', requireAuth([UserRole.OWNER, UserRole.ADMIN]), async (req: any, res) => {
   const { status, adminNote } = req.body;
   if (!['CONFIRMED', 'REJECTED'].includes(status)) return res.status(400).json({ error: 'Статус должен быть CONFIRMED или REJECTED.' });
+
   try {
-    const updated = await db.update(storefrontStockRequests)
-      .set({ status, adminNote: typeof adminNote === 'string' ? adminNote.slice(0, 1000) : null, updatedAt: new Date() })
-      .where(eq(storefrontStockRequests.id, req.params.id))
-      .returning();
-    if (!updated.length) return res.status(404).json({ error: 'Заявка не найдена.' });
-    const request = updated[0];
+    if (status === 'REJECTED') {
+      const rejected = await db.update(storefrontStockRequests)
+        .set({ status: 'REJECTED', adminNote: typeof adminNote === 'string' ? adminNote.slice(0, 1000) : null, updatedAt: new Date() })
+        .where(and(eq(storefrontStockRequests.id, req.params.id), eq(storefrontStockRequests.status, 'PENDING')))
+        .returning();
+      if (!rejected.length) return res.status(409).json({ error: 'Заявка уже обработана или не найдена. Обновите список.' });
+      const request = rejected[0];
+      const clientBotToken = process.env.TELEGRAM_BOT_TOKEN_CLIENT;
+      if (clientBotToken) {
+        const customer = await db.select({ telegramChatId: customers.telegramChatId }).from(customers).where(eq(customers.id, request.customerId));
+        const chatId = customer[0]?.telegramChatId;
+        if (chatId) void sendTelegramMessage(clientBotToken, Number(chatId), `🔔 <b>Обновление по заявке ${request.id}</b>\n\nК сожалению, заказ не оформлен: товара нет в наличии.`);
+      }
+      return res.json(request);
+    }
+
+    // One atomic confirmation workflow: inventory correction (+requested qty), then sale (-same qty).
+    const result = await db.transaction(async (tx) => {
+      const claimed = await tx.update(storefrontStockRequests)
+        .set({ status: 'CONFIRMED', adminNote: typeof adminNote === 'string' ? adminNote.slice(0, 1000) : null, updatedAt: new Date() })
+        .where(and(eq(storefrontStockRequests.id, req.params.id), eq(storefrontStockRequests.status, 'PENDING')))
+        .returning();
+      if (!claimed.length) {
+        const existing = await tx.select().from(storefrontStockRequests).where(eq(storefrontStockRequests.id, req.params.id));
+        if (!existing.length) throw new Error('Заявка не найдена.');
+        throw new Error(existing[0].status === 'CONFIRMED' ? 'Заявка уже оформлена. Повторное списание запрещено.' : 'Заявка уже обработана.');
+      }
+
+      const request = claimed[0];
+      const customerRows = await tx.select().from(customers).where(eq(customers.id, request.customerId));
+      if (!customerRows.length) throw new Error('Клиент заявки не найден.');
+      const customer = customerRows[0];
+      const discountPercent = customer.discountPercent || 0;
+      const saleItems: { productId: string; productName: string; quantity: number; priceBuy: number; priceSell: number; discountPercent: number }[] = [];
+      let totalPriceBuy = 0;
+      let totalBeforeDiscount = 0;
+      const saleTimestamp = new Date();
+
+      for (const requestedItem of request.items) {
+        const productRows = await tx.select().from(products).where(eq(products.id, requestedItem.productId));
+        if (!productRows.length) throw new Error(`Товар «${requestedItem.productName}» больше не найден в каталоге.`);
+        const product = productRows[0];
+        const quantity = requestedItem.quantity;
+        const oldStock = product.stock;
+        const correctedStock = oldStock + quantity;
+
+        await tx.update(products).set({ stock: correctedStock }).where(eq(products.id, product.id));
+        await tx.insert(stockCorrectionLogs).values({
+          id: `corr-sr-in-${request.id}-${product.id}`,
+          productId: product.id,
+          productName: product.name,
+          oldStock,
+          newStock: correctedStock,
+          type: 'CORRECTION',
+          notes: `Корректировка остатка при оформлении интернет-заявки ${request.id}: +${quantity} шт.`,
+          cashierName: 'Storefront order confirmation',
+          timestamp: saleTimestamp,
+        });
+
+        const finalStock = correctedStock - quantity;
+        await tx.update(products).set({ stock: finalStock }).where(eq(products.id, product.id));
+        await tx.insert(stockCorrectionLogs).values({
+          id: `corr-sr-out-${request.id}-${product.id}`,
+          productId: product.id,
+          productName: product.name,
+          oldStock: correctedStock,
+          newStock: finalStock,
+          type: 'SALE',
+          notes: `Списание ${quantity} шт. по интернет-заказу ${request.id} для клиента ${request.customerName}.`,
+          cashierName: `Storefront: ${request.customerName}`,
+          timestamp: saleTimestamp,
+        });
+
+        totalPriceBuy += product.priceBuy * quantity;
+        totalBeforeDiscount += requestedItem.priceSell * quantity;
+        saleItems.push({ productId: product.id, productName: product.name, quantity, priceBuy: product.priceBuy, priceSell: requestedItem.priceSell, discountPercent });
+      }
+
+      const totalDiscount = Math.round(totalBeforeDiscount * discountPercent / 100);
+      const finalPrice = totalBeforeDiscount - totalDiscount;
+      if (request.paymentMethod === 'DEBT') {
+        const newDebt = customer.debt + finalPrice;
+        if (newDebt > customer.debtLimit) throw new Error(`Недостаточно лимита долга. Текущий долг: ${customer.debt}; заказ: ${finalPrice}; лимит: ${customer.debtLimit}.`);
+        await tx.update(customers).set({ debt: newDebt }).where(eq(customers.id, customer.id));
+      }
+
+      const saleId = `sf-${request.id}`;
+      await tx.insert(saleTransactions).values({
+        id: saleId,
+        timestamp: saleTimestamp,
+        cashierName: `Storefront: ${request.customerName}`,
+        items: saleItems,
+        totalPriceBuy,
+        totalBeforeDiscount,
+        totalDiscount,
+        finalPrice,
+        paymentMethod: request.paymentMethod,
+        paidCash: request.paymentMethod === 'CASH' ? finalPrice : 0,
+        paidCard: request.paymentMethod === 'CARD' ? finalPrice : 0,
+        paidDebt: request.paymentMethod === 'DEBT' ? finalPrice : 0,
+        customerId: request.customerId,
+        synced: true,
+        orderType: request.orderType,
+        deliveryAddress: request.deliveryAddress,
+        comment: request.comment || undefined,
+      });
+
+      const completedNote = [typeof adminNote === 'string' ? adminNote.trim() : '', `Продажа оформлена: ${saleId}`].filter(Boolean).join(' · ').slice(0, 1000);
+      const completed = await tx.update(storefrontStockRequests)
+        .set({ adminNote: completedNote, updatedAt: saleTimestamp })
+        .where(eq(storefrontStockRequests.id, request.id))
+        .returning();
+      await tx.insert(securityAuditLogs).values({
+        id: `aud-sr-sale-${request.id}`,
+        timestamp: saleTimestamp,
+        role: 'OWNER',
+        userName: 'Storefront order confirmation',
+        action: 'Интернет-заявка оформлена как продажа',
+        details: `Заявка ${request.id} оформлена в продажу ${saleId}. Выполнены корректировка остатка и списание. Сумма: ${finalPrice} руб.`,
+        severity: 'INFO',
+      });
+      return { request: completed[0], saleId, finalPrice };
+    });
+
     const clientBotToken = process.env.TELEGRAM_BOT_TOKEN_CLIENT;
     if (clientBotToken) {
-      const customer = await db.select({ telegramChatId: customers.telegramChatId }).from(customers).where(eq(customers.id, request.customerId));
+      const customer = await db.select({ telegramChatId: customers.telegramChatId }).from(customers).where(eq(customers.id, result.request.customerId));
       const chatId = customer[0]?.telegramChatId;
-      if (chatId) {
-        const statusText = status === 'CONFIRMED'
-          ? 'Администратор подтвердил наличие. Магазин свяжется с вами для завершения заказа.'
-          : 'К сожалению, администратор подтвердил, что товара сейчас нет в наличии. Магазин свяжется с вами.';
-        void sendTelegramMessage(clientBotToken, Number(chatId), `🔔 <b>Обновление по заявке ${request.id}</b>\n\n${statusText}`);
-      }
+      if (chatId) void sendTelegramMessage(clientBotToken, Number(chatId),
+        `✅ <b>Ваш заказ оформлен!</b>\n\nНомер заказа: <code>${result.saleId}</code>\nСумма: ${result.finalPrice} руб.\nЗаказ зарегистрирован в системе магазина.`);
     }
-    return res.json(request);
+    return res.json({ ...result.request, saleId: result.saleId, saleCreated: true, finalPrice: result.finalPrice });
   } catch (error: any) {
-    return res.status(500).json({ error: error.message });
+    const statusCode = error.message === 'Заявка не найдена.' ? 404 : error.message.includes('уже') ? 409 : 400;
+    return res.status(statusCode).json({ error: error.message });
   }
 });
 

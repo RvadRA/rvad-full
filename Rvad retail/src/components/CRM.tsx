@@ -86,7 +86,7 @@ export default function CRM({
   const [procureProductId, setProcureProductId] = useState<string>(products[0]?.id || '');
   const [procureQty, setProcureQty] = useState<number>(50);
   const [procurePriceBuy, setProcurePriceBuy] = useState<number>(products[0]?.priceBuy || 100);
-  const [procureSupplierId, setProcureSupplierId] = useState<string>(suppliers[0]?.id || 'sup-1');
+  const [procureSupplierId, setProcureSupplierId] = useState<string>(suppliers[0]?.id || '');
   const [procureIsCredit, setProcureIsCredit] = useState<boolean>(true);
 
   // Batch Invoice Importer States
@@ -248,11 +248,32 @@ export default function CRM({
       );
       if (parsedData && parsedData.items && parsedData.items.length > 0) {
         // Double check existences again vs latest state
-        const itemsWithExits = parsedData.items.map((item: any) => ({
-          ...item,
-          isNew: !products.some(p => p.barcode === item.barcode),
-          priceSell: item.priceSell || Math.round((item.priceBuy || 100) * 1.35)
-        }));
+        const normalizeName = (value: string) => value
+          .toLocaleLowerCase('ru')
+          .replace(/[ё]/g, 'е')
+          .replace(/[^\p{L}\p{N}]+/gu, ' ')
+          .trim();
+        const itemsWithExits = parsedData.items
+          .filter((item: any) => item && typeof item.name === 'string' && item.name.trim())
+          .map((item: any) => {
+            const barcode = typeof item.barcode === 'string' ? item.barcode.trim() : '';
+            const nameKey = normalizeName(item.name);
+            const matchedProduct = products.find(p =>
+              (barcode && p.barcode === barcode) ||
+              normalizeName(p.name) === nameKey
+            );
+            return {
+              ...item,
+              barcode,
+              isNew: !matchedProduct,
+              matchedProductId: matchedProduct?.id,
+              priceBuy: Number(item.priceBuy),
+              priceSell: Number.isFinite(Number(item.priceSell)) ? Number(item.priceSell) : 0
+            };
+          });
+        if (itemsWithExits.length === 0) {
+          throw new Error('В файле не удалось найти корректные строки товаров. Ничего не было добавлено.');
+        }
         setDraftItems(itemsWithExits);
         setImportFeedback(`✅ Файл "${file.name}" успешно распознан ИИ! Загружено позиций: ${parsedData.items.length}`);
       } else {
@@ -269,8 +290,28 @@ export default function CRM({
 
   const handleCommitBatchInvoice = async () => {
     if (draftItems.length === 0) return;
-    if (!procureSupplierId) {
-      alert('Пожалуйста, выберите поставщика для проведения данной накладной!');
+    const selectedSupplier = suppliers.find(supplier => supplier.id === procureSupplierId);
+    if (!selectedSupplier) {
+      alert('Поставщик не выбран или отсутствует в базе. Сначала добавьте поставщика в разделе «Поставщики», затем выберите его для импорта. Импорт остановлен без изменений.');
+      return;
+    }
+
+    const normalizeName = (value: string) => value
+      .toLocaleLowerCase('ru')
+      .replace(/[ё]/g, 'е')
+      .replace(/[^\p{L}\p{N}]+/gu, ' ')
+      .trim();
+    const seenDraftKeys = new Set<string>();
+    const duplicateNames: string[] = [];
+    for (const item of draftItems) {
+      const key = item.barcode?.trim()
+        ? `barcode:${item.barcode.trim()}`
+        : `name:${normalizeName(item.name)}`;
+      if (seenDraftKeys.has(key)) duplicateNames.push(item.name);
+      seenDraftKeys.add(key);
+    }
+    if (duplicateNames.length > 0) {
+      alert(`В накладной найдены повторяющиеся позиции: ${duplicateNames.join(', ')}. Удалите или проверьте дубликаты в предварительном списке перед импортом.`);
       return;
     }
 
@@ -307,7 +348,11 @@ export default function CRM({
           }
         }
 
-        const matched = barcodeToUse ? products.find(p => p.barcode === barcodeToUse) : null;
+        const normalizedItemName = normalizeName(item.name);
+        const matched = products.find(p =>
+          (barcodeToUse && p.barcode === barcodeToUse) ||
+          normalizeName(p.name) === normalizedItemName
+        );
         const itemCost = item.qty * item.priceBuy;
         totalValue += itemCost;
 
@@ -364,7 +409,7 @@ export default function CRM({
             priceSell: item.priceSell || Math.round(item.priceBuy * 1.35), // Default 35% margin markup
             priceWholesale: Math.round(item.priceBuy * 1.25),
             stock: 0,
-            unit: 'шт.',
+            unit: (item as any).unit || 'шт.',
             minStock: 5,
             supplierId: procureSupplierId
           } as any);

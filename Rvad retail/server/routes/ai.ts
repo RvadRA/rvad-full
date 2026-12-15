@@ -657,7 +657,7 @@ ${JSON.stringify(existingProducts, null, 2)}
 3. Сопоставьте с существующими товарами (isNew: false/true).
 4. Извлекайте штрих-код только если он явно напечатан в документе. Если его нет или он неразборчив, верните пустую строку. Не выдумывайте штрих-коды.
 
-Верните результат СТРОГО в формате JSON.`;
+Верните результат СТРОГО в формате JSON с полями supplierName и items.`;
 
       try {
         const response = await generateContentWithRetry(ai, {

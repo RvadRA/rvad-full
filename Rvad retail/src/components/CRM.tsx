@@ -92,10 +92,10 @@ export default function CRM({
 
   // Supplier data loads asynchronously; keep the controlled select on a real supplier ID.
   useEffect(() => {
-    if (suppliers.length > 0 && !suppliers.some(supplier => supplier.id === procureSupplierId)) {
+    if (!invoiceSupplierNeedsSelection && suppliers.length > 0 && !suppliers.some(supplier => supplier.id === procureSupplierId)) {
       setProcureSupplierId(suppliers[0].id);
     }
-  }, [suppliers, procureSupplierId]);
+  }, [suppliers, procureSupplierId, invoiceSupplierNeedsSelection]);
   const [procureIsCredit, setProcureIsCredit] = useState<boolean>(true);
 
   // Batch Invoice Importer States

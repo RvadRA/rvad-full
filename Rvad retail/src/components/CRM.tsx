@@ -343,6 +343,7 @@ export default function CRM({
     let totalValue = 0;
 
     const localCategories = [...categories];
+    const usedSkus = new Set(products.map(product => product.sku).filter(Boolean));
 
     try {
       for (const item of draftItems) {
@@ -393,7 +394,7 @@ export default function CRM({
           itemsProcessedCount++;
         } else {
           // New item - register first, then restock inside App state
-          const generatedProductId = `prod-${Math.floor(1000 + Math.random() * 9000)}`;
+          const generatedProductId = `prod-${crypto.randomUUID()}`;
           
           let prefix = 'UN';
           if (item.category) {
@@ -403,20 +404,20 @@ export default function CRM({
             prefix = catObj?.skuPrefix || catClean.slice(0, 2).toUpperCase().replace(/[^A-ZА-Я0-9]/g, '') || 'UN';
           }
           
-          const prefixProducts = products.filter(p => p.sku && p.sku.startsWith(`${prefix}-`));
           let maxNum = 0;
-          prefixProducts.forEach(p => {
-            const parts = p.sku.split('-');
-            if (parts.length > 1) {
-              const num = parseInt(parts[1], 10);
-              if (!isNaN(num) && num > maxNum) {
-                maxNum = num;
-              }
-            }
-          });
-          const nextNum = maxNum + 1;
-          const zeroPadded = String(nextNum).padStart(3, '0');
-          const generatedSku = `${prefix}-${zeroPadded}`;
+          for (const existingSku of usedSkus) {
+            if (!existingSku.startsWith(`${prefix}-`)) continue;
+            const parts = existingSku.split('-');
+            const num = parts.length > 1 ? parseInt(parts[1], 10) : NaN;
+            if (Number.isFinite(num) && num > maxNum) maxNum = num;
+          }
+          let nextNum = maxNum + 1;
+          let generatedSku = `${prefix}-${String(nextNum).padStart(3, '0')}`;
+          while (usedSkus.has(generatedSku)) {
+            nextNum++;
+            generatedSku = `${prefix}-${String(nextNum).padStart(3, '0')}`;
+          }
+          usedSkus.add(generatedSku);
 
           // Add new product with 0 stock initially to register it
           await onAddProduct({

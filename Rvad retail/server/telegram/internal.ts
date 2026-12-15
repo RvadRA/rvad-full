@@ -467,3 +467,48 @@ export async function notifyOwnersOfStockRequest(request: any) {
     `\nНаличие ещё не подтверждено. Проверьте остатки в системе и фактическое наличие товара.`;
   await Promise.all(chatIds.map(chatId => sendTelegramMessage(internalToken, chatId, message)));
 }
+
+
+export async function notifyOwnersOfOrderCancellation(details: {
+  orderId: string;
+  customerName: string;
+  reason?: string;
+  orderKind: 'sale' | 'request';
+  finalPrice?: number;
+  paymentMethod?: string;
+}) {
+  const internalToken = process.env.TELEGRAM_BOT_TOKEN_INTERNAL;
+  if (!internalToken) return;
+
+  const chatIds = [...registeredOwnerChatIds];
+  if (process.env.OWNER_TELEGRAM_CHAT_ID) {
+    const id = parseInt(process.env.OWNER_TELEGRAM_CHAT_ID, 10);
+    if (!isNaN(id) && !chatIds.includes(id)) chatIds.push(id);
+  }
+  try {
+    const activeEmployees = await db.select({
+      telegramChatId: employees.telegramChatId,
+      role: employees.role,
+    }).from(employees).where(eq(employees.status, 'ACTIVE'));
+    for (const employee of activeEmployees) {
+      if (employee.telegramChatId && (employee.role === 'OWNER' || employee.role === 'ADMIN')) {
+        const id = parseInt(employee.telegramChatId, 10);
+        if (!isNaN(id) && !chatIds.includes(id)) chatIds.push(id);
+      }
+    }
+  } catch (error) {
+    console.error('[notifyOwnersOfOrderCancellation] Failed to load owner chats:', error);
+  }
+  if (!chatIds.length) return;
+
+  const safe = (value: string) => value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const message = `❌ <b>Клиент отменил интернет-заказ</b>\\n\\n` +
+    `🔖 <b>Номер:</b> <code>${safe(details.orderId)}</code>\\n` +
+    `👤 <b>Клиент:</b> ${safe(details.customerName)}\\n` +
+    (details.orderKind === 'sale' ? `💰 <b>Сумма:</b> ${details.finalPrice ?? 0} руб.\\n💳 <b>Оплата:</b> ${safe(details.paymentMethod || 'не указано')}\\n` : `📋 <b>Тип:</b> заявка на проверку наличия\\n`) +
+    (details.reason ? `💬 <b>Причина:</b> ${safe(details.reason)}\\n` : `💬 <b>Причина:</b> не указана\\n`) +
+    (details.orderKind === 'sale' && (details.paymentMethod === 'CASH' || details.paymentMethod === 'CARD')
+      ? `⚠️ Возврат оплаты необходимо подтвердить/обработать в магазине.`
+      : `Событие зафиксировано в журнале системы.`);
+  await Promise.all(chatIds.map(chatId => sendTelegramMessage(internalToken, chatId, message)));
+}

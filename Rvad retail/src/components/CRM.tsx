@@ -20,7 +20,7 @@ interface CRMProps {
   onAddCustomer: (customer: Omit<Customer, 'id' | 'debt'>) => void;
   onUpdateCustomer?: (customer: Customer) => void;
   onDeleteCustomer?: (id: string) => void;
-  onAddSupplier: (supplier: Omit<Supplier, 'id' | 'debt'>) => void;
+  onAddSupplier: (supplier: Omit<Supplier, 'id' | 'debt'>) => void | Promise<void>;
   onUpdateSupplier?: (supplier: Supplier) => void;
   onDeleteSupplier?: (id: string) => void;
   onRestockFromSupplier: (productId: string, quantity: number, priceBuy: number, supplierId: string, isCredit?: boolean) => void | Promise<any>;
@@ -81,6 +81,8 @@ export default function CRM({
   const [supName, setSupName] = useState('');
   const [supCompany, setSupCompany] = useState('');
   const [supPhone, setSupPhone] = useState('');
+  const [invoiceSupplierName, setInvoiceSupplierName] = useState('');
+  const [invoiceSupplierNeedsSelection, setInvoiceSupplierNeedsSelection] = useState(false);
 
   // Procurement order form states
   const [procureProductId, setProcureProductId] = useState<string>(products[0]?.id || '');
@@ -90,10 +92,10 @@ export default function CRM({
 
   // Supplier data loads asynchronously; keep the controlled select on a real supplier ID.
   useEffect(() => {
-    if (suppliers.length > 0 && !suppliers.some(supplier => supplier.id === procureSupplierId)) {
+    if (!invoiceSupplierNeedsSelection && suppliers.length > 0 && !suppliers.some(supplier => supplier.id === procureSupplierId)) {
       setProcureSupplierId(suppliers[0].id);
     }
-  }, [suppliers, procureSupplierId]);
+  }, [suppliers, procureSupplierId, invoiceSupplierNeedsSelection]);
   const [procureIsCredit, setProcureIsCredit] = useState<boolean>(true);
 
   // Batch Invoice Importer States
@@ -295,7 +297,30 @@ export default function CRM({
           throw new Error('В файле не удалось найти корректные строки товаров. Ничего не было добавлено.');
         }
         setDraftItems(itemsWithExits);
-        setImportFeedback(`✅ Файл "${file.name}" успешно распознан ИИ! Загружено позиций: ${parsedData.items.length}`);
+        const detectedSupplier = typeof parsedData.supplierName === 'string' ? parsedData.supplierName.trim() : '';
+        if (detectedSupplier) {
+          setInvoiceSupplierName(detectedSupplier);
+          const normalizeSupplier = (value: string) => value.toLocaleLowerCase('ru').replace(/[ё]/g, 'е').replace(/[^a-zа-я0-9]+/gi, ' ').trim();
+          const supplierKey = normalizeSupplier(detectedSupplier);
+          const matchedSupplier = suppliers.find(s => normalizeSupplier(s.company || '') === supplierKey || normalizeSupplier(s.name || '') === supplierKey);
+          if (matchedSupplier) {
+            setProcureSupplierId(matchedSupplier.id);
+            setInvoiceSupplierNeedsSelection(false);
+            setImportFeedback(`Поставщик «${detectedSupplier}» найден в базе и выбран автоматически.`);
+          } else {
+            setInvoiceSupplierNeedsSelection(true);
+            setProcureSupplierId('');
+            setSupName(''); setSupCompany(detectedSupplier); setSupPhone(''); setEditingSupplier(null);
+            setActiveSubTab('suppliers'); setShowSupModal(true);
+            setImportFeedback(`Поставщик «${detectedSupplier}» не найден. Проверьте данные и добавьте его в базу; импорт пока не проводится.`);
+          }
+        } else {
+          setInvoiceSupplierName('');
+          setInvoiceSupplierNeedsSelection(true);
+          setProcureSupplierId('');
+          setImportFeedback('Поставщик в документе не распознан. Выберите его вручную перед проведением накладной.');
+        }
+        setImportFeedback(`✅ Файл "${file.name}" распознан. Поставщик: ${parsedData.supplierName || 'не определён — выберите вручную'}. Позиций: ${itemsWithExits.length}. Проверьте поставщика перед проведением.`);
       } else {
         setImportFeedback(`⚠️ ИИ-обработка завершилась без результатов. Убедитесь, что таблица товаров видна на снимке.`);
       }
@@ -310,6 +335,11 @@ export default function CRM({
 
   const handleCommitBatchInvoice = async () => {
     if (draftItems.length === 0) return;
+    if (invoiceSupplierNeedsSelection || !procureSupplierId) {
+      alert('Сначала подтвердите поставщика из накладной: выберите существующего или добавьте нового. Проведение остановлено.');
+      setActiveSubTab('suppliers');
+      return;
+    }
     // Re-check against the server immediately before writing: cached supplier data can be stale.
     let verifiedSupplier: Supplier | undefined;
     try {
@@ -532,7 +562,7 @@ export default function CRM({
     setShowCustModal(false);
   };
 
-  const fireAddSupplier = (e: React.FormEvent) => {
+  const fireAddSupplier = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!supName || !supPhone) return;
     
@@ -544,11 +574,13 @@ export default function CRM({
         phone: supPhone
       });
     } else {
-      onAddSupplier({
-        name: supName,
-        company: supCompany,
-        phone: supPhone
-      });
+      await onAddSupplier({ name: supName, company: supCompany, phone: supPhone });
+      if (invoiceSupplierName && supCompany.trim()) {
+        const refreshedSuppliers = await api.suppliers.list();
+        const normalizeSupplier = (value: string) => value.toLocaleLowerCase('ru').replace(/[ё]/g, 'е').replace(/[^\\p{L}\\p{N}]+/gu, ' ').trim();
+        const createdSupplier = refreshedSuppliers.find(s => normalizeSupplier(s.company || '') === normalizeSupplier(supCompany) || normalizeSupplier(s.name || '') === normalizeSupplier(supCompany));
+        if (createdSupplier) { setProcureSupplierId(createdSupplier.id); setImportFeedback(`Поставщик «${createdSupplier.company || createdSupplier.name}» добавлен и выбран.`); }
+      }
     }
     setSupName('');
     setSupCompany('');

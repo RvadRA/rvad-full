@@ -374,6 +374,27 @@ function extractJsonArray(text: string): any[] {
   return [];
 }
 
+
+function extractInvoicePayload(text: string): { supplierName: string | null; items: any[] } {
+  const cleaned = text.trim();
+  const candidates = [
+    cleaned.match(/```json\s*([\s\S]*?)\s*```/i)?.[1],
+    cleaned.slice(cleaned.indexOf('{'), cleaned.lastIndexOf('}') + 1)
+  ].filter((value): value is string => Boolean(value));
+  for (const candidate of candidates) {
+    try {
+      const parsed = JSON.parse(candidate);
+      if (parsed && Array.isArray(parsed.items)) {
+        const supplierName = typeof parsed.supplierName === 'string' ? parsed.supplierName.trim() : '';
+        return { supplierName: supplierName || null, items: parsed.items };
+      }
+    } catch {
+      // Try the next candidate.
+    }
+  }
+  return { supplierName: null, items: extractJsonArray(text) };
+}
+
 // GET /api/barcode - search code details
 router.get('/barcode', requireAuth(), async (req, res) => {
   const barcode = (req.query.barcode || req.query.code) as string;
@@ -555,6 +576,7 @@ router.post('/parse-invoice', requireAuth(), async (req, res) => {
     }
 
     let parsedItems: any[] = [];
+    let detectedSupplierName: string | null = null;
 
     if (isExcel) {
       const buffer = Buffer.from(fileData, 'base64');
@@ -577,18 +599,20 @@ ${extractedText}
 ${JSON.stringify(existingProducts, null, 2)}
 
 Инструкции по разбору:
-1. Найдите таблицу товаров в этой накладной.
-2. Для каждой позиции таблицы извлеките:
+1. Определите название поставщика (организации, от которой поступает товар) по шапке документа. Не путайте его с покупателем/получателем. Если определить нельзя, верните null.
+2. Найдите таблицу товаров в этой накладной. Не смешивайте строки из разных накладных/дат, если на листе есть несколько документов.
+3. Для каждой позиции таблицы извлеките:
    - "name": Точное наименование товара.
    - "qty": Общее количество штук.
    - "priceBuy": Цена закупки за 1 штуку.
-3. Сопоставьте товар со списком существующих товаров:
+4. Сопоставьте товар со списком существующих товаров:
    - Если совпадает, используйте "barcode" и "category" существующего товара. Поле "isNew" должно быть false.
    - Если совпадений нет, то "isNew" должно быть true.
    - Если реального штрих-кода в документе нет, верните пустую строку. НИКОГДА не придумывайте и не генерируйте штрих-код при распознавании.
 
 Верните результат СТРОГО в формате JSON:
 {
+  "supplierName": "Название поставщика или null",
   "items": [
     {
       "name": "Название товара",
@@ -606,7 +630,9 @@ ${JSON.stringify(existingProducts, null, 2)}
           contents: prompt,
         });
 
-        parsedItems = extractJsonArray(response.text || "");
+        const invoicePayload = extractInvoicePayload(response.text || "");
+        parsedItems = invoicePayload.items;
+        detectedSupplierName = invoicePayload.supplierName;
       } catch (err: any) {
         console.warn("Gemini Excel parsing failed, falling back to local heuristic:", err.message);
         parsedItems = [];
@@ -621,7 +647,7 @@ ${JSON.stringify(existingProducts, null, 2)}
       };
 
       const prompt = `Вы — профессиональный бухгалтерский ИИ-ассистент с навыками компьютерного зрения (Vision OCR).
-Перед вами фотография/скан или PDF-файл накладной поставщика. Распознайте все позиции в табличной части документа.
+Перед вами фотография/скан или PDF-файл накладной поставщика. Определите название поставщика по шапке документа (не путайте с покупателем/получателем); если определить нельзя, верните null. Распознайте позиции только одной накладной и не смешивайте документы с разными датами или номерами.
 У нас в системе на данный момент зарегистрированы следующие товары:
 ${JSON.stringify(existingProducts, null, 2)}
 
@@ -631,7 +657,7 @@ ${JSON.stringify(existingProducts, null, 2)}
 3. Сопоставьте с существующими товарами (isNew: false/true).
 4. Извлекайте штрих-код только если он явно напечатан в документе. Если его нет или он неразборчив, верните пустую строку. Не выдумывайте штрих-коды.
 
-Верните результат СТРОГО в формате JSON.`;
+Верните результат СТРОГО в формате JSON с полями supplierName и items.`;
 
       try {
         const response = await generateContentWithRetry(ai, {
@@ -639,14 +665,16 @@ ${JSON.stringify(existingProducts, null, 2)}
           contents: [imagePart, prompt],
         });
 
-        parsedItems = extractJsonArray(response.text || "");
+        const invoicePayload = extractInvoicePayload(response.text || "");
+        parsedItems = invoicePayload.items;
+        detectedSupplierName = invoicePayload.supplierName;
       } catch (err: any) {
         console.warn("Gemini Image vision OCR failed, falling back to local mock placeholder:", err.message);
         return res.status(502).json({ error: "Gemini не смог распознать файл. Демонстрационные товары не создавались. Проверьте доступность ИИ и повторите загрузку." });
       }
     }
 
-    return res.json({ items: parsedItems });
+    return res.json({ items: parsedItems, supplierName: detectedSupplierName });
   } catch (error: any) {
     console.error("Critical error in /api/parse-invoice:", error);
     return res.status(500).json({ error: error.message });

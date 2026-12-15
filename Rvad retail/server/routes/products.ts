@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { db } from '../db/connection';
-import { products, stockCorrectionLogs, securityAuditLogs } from '../db/schema';
+import { products, stockCorrectionLogs, securityAuditLogs, suppliers } from '../db/schema';
 import { eq, ilike, and, or } from 'drizzle-orm';
 import { requireAuth } from '../middleware/requireAuth';
 import { UserRole } from '../../src/types';
@@ -76,7 +76,17 @@ router.post('/', requireAuth([UserRole.OWNER, UserRole.ADMIN, UserRole.WAREHOUSE
       }
     }
     newProduct.id = req.body.id || `prod-${Math.floor(10000 + Math.random() * 90000)}`;
-    
+
+    // Validate the optional supplier relation before INSERT to return a useful error
+    // instead of exposing a PostgreSQL foreign-key failure to the invoice importer.
+    if (newProduct.supplierId === '') newProduct.supplierId = null;
+    if (newProduct.supplierId !== undefined && newProduct.supplierId !== null) {
+      const [supplier] = await db.select({ id: suppliers.id }).from(suppliers).where(eq(suppliers.id, newProduct.supplierId)).limit(1);
+      if (!supplier) {
+        return res.status(400).json({ error: 'Выбранный поставщик не найден в базе. Обновите список поставщиков и повторите импорт.' });
+      }
+    }
+
     await db.insert(products).values(newProduct);
     
     // Add audit log

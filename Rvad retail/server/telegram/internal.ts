@@ -400,3 +400,45 @@ export async function notifyOwnersOfNewOrder(
     await sendTelegramMessage(internalToken, chatId, text, inlineKeyboard);
   }
 }
+
+
+export async function notifyOwnersOfStockRequest(request: any) {
+  const internalToken = process.env.TELEGRAM_BOT_TOKEN_INTERNAL;
+  if (!internalToken) {
+    console.warn('[notifyOwnersOfStockRequest] TELEGRAM_BOT_TOKEN_INTERNAL is not configured.');
+    return;
+  }
+  const chatIds = [...registeredOwnerChatIds];
+  if (process.env.OWNER_TELEGRAM_CHAT_ID) {
+    const id = parseInt(process.env.OWNER_TELEGRAM_CHAT_ID, 10);
+    if (!isNaN(id) && !chatIds.includes(id)) chatIds.push(id);
+  }
+  try {
+    const activeEmployees = await db.select({
+      telegramChatId: employees.telegramChatId,
+      role: employees.role,
+    }).from(employees).where(eq(employees.status, 'ACTIVE'));
+    for (const employee of activeEmployees) {
+      if (employee.telegramChatId && (employee.role === 'OWNER' || employee.role === 'ADMIN')) {
+        const id = parseInt(employee.telegramChatId, 10);
+        if (!isNaN(id) && !chatIds.includes(id)) chatIds.push(id);
+      }
+    }
+  } catch (error) {
+    console.error('[notifyOwnersOfStockRequest] Failed to load owner chats:', error);
+  }
+  if (!chatIds.length) return;
+  const items = (request.items || []).map((item: any) =>
+    `• ${item.productName} — ${item.quantity} шт. (в системе: ${item.stockAtRequest})`
+  ).join('\\n');
+  const message = `⚠️ <b>Заявка с сайта: проверить наличие</b>\\n\\n` +
+    `🧾 <b>Заявка:</b> <code>${request.requestId}</code>\\n` +
+    `👤 <b>Клиент:</b> ${request.customerName}\\n` +
+    `📞 <b>Телефон:</b> ${request.customerPhone}\\n` +
+    `📦 <b>Получение:</b> ${request.orderType === 'pickup' ? 'Самовывоз' : 'Доставка'}\\n` +
+    (request.deliveryAddress ? `📍 <b>Адрес:</b> ${request.deliveryAddress}\\n` : '') +
+    `🛒 <b>Товары:</b>\\n${items}\\n` +
+    (request.comment ? `💬 <b>Комментарий:</b> ${request.comment}\\n` : '') +
+    `\\nНаличие не подтверждено. Не списываем товар и не считаем заявку продажей.`;
+  await Promise.all(chatIds.map(chatId => sendTelegramMessage(internalToken, chatId, message)));
+}

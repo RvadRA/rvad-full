@@ -1796,10 +1796,13 @@ export default function App() {
                         </div>
                       ) : (
                         <button 
+                          type="button"
                           onClick={() => addToCart(product)}
-                          className={`w-8 sm:w-9 h-8 sm:h-9 rounded-full flex items-center justify-center transition-all active:scale-90 hover:opacity-95 shrink-0 shadow-sm ${t.accentBgClass} ${t.accentTextClass}`}
+                          disabled={(product.stock ?? 0) <= 0}
+                          aria-label={(product.stock ?? 0) <= 0 ? 'Нет в наличии' : `Добавить ${product.name} в корзину`}
+                          className={`w-8 sm:w-9 h-8 sm:h-9 rounded-full flex items-center justify-center transition-all active:scale-90 hover:opacity-95 shrink-0 shadow-sm disabled:cursor-not-allowed disabled:opacity-40 ${t.accentBgClass} ${t.accentTextClass}`}
                         >
-                          <Plus className="w-4 sm:w-5 h-4 sm:h-5" />
+                          {(product.stock ?? 0) <= 0 ? <X className="w-4 sm:w-5 h-4 sm:h-5" /> : <Plus className="w-4 sm:w-5 h-4 sm:h-5" />}
                         </button>
                       )}
                     </div>

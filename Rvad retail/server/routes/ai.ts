@@ -304,7 +304,7 @@ export async function categorizeCatalogItems(
     if (typeof item?.name !== 'string' || typeof item?.category !== 'string' || !item.category.trim()) {
       throw new Error('ИИ вернул некорректную категорию. Импорт отменён.');
     }
-    result.set(item.name, normalizeCategoryName(item.category.trim()));
+    result.set(item.name, item.category.trim());
   }
   for (const name of uniqueNames) {
     if (!result.has(name)) throw new Error('ИИ не классифицировал товар: ' + name);

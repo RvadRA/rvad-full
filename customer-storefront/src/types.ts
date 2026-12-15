@@ -42,6 +42,9 @@ export interface Order {
   deliveryAddress?: string;
   comment?: string;
   paymentMethod?: 'CASH' | 'CARD' | 'DEBT' | 'SPLIT';
+  requiresStockCheck?: boolean;
+  stockRequestStatus?: 'PENDING' | 'CONFIRMED' | 'REJECTED';
+  adminNote?: string | null;
 }
 
 export interface UserProfile {

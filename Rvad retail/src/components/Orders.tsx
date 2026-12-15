@@ -32,14 +32,15 @@ export default function Orders({ sales, customers, products }: OrdersProps) {
     refetchInterval: 15000,
   });
   const [processingRequestId, setProcessingRequestId] = useState<string | null>(null);
-  const updateStockRequest = async (id: string, status: 'CONFIRMED' | 'REJECTED') => {
+  const [itemAvailability, setItemAvailability] = useState<Record<string, boolean>>({});
+  const updateStockRequest = async (id: string, status: 'CONFIRMED' | 'REJECTED', items: any[] = []) => {
     if (processingRequestId) return;
     setProcessingRequestId(id);
     const token = localStorage.getItem('jwt_token');
     const response = await fetch(`/api/storefront/orders/admin/stock-requests/${encodeURIComponent(id)}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-      body: JSON.stringify({ status }),
+      body: JSON.stringify({ status, itemAvailability: Object.fromEntries(items.map((item: any) => [item.productId, itemAvailability[id + ':' + item.productId]])) }),
     });
     if (!response.ok) {
       const error = await response.json().catch(() => ({}));
@@ -52,7 +53,7 @@ export default function Orders({ sales, customers, products }: OrdersProps) {
     queryClient.invalidateQueries({ queryKey: ['sales'] });
     queryClient.invalidateQueries({ queryKey: ['products'] });
     setProcessingRequestId(null);
-    if (status === 'CONFIRMED' && result.saleId) alert(`Заказ оформлен. Продажа №${result.saleId}. Выполнены корректировка остатков и списание заказанного количества.`);
+    if (status === 'CONFIRMED' && result.saleId) alert('Заказ оформлен. Продажа №' + result.saleId + '. В наличии: ' + items.filter((item: any) => itemAvailability[id + ':' + item.productId] === true).length + '; отсутствуют: ' + (result.unavailableItems?.length || 0) + '.');
   };
 
   // Helper to determine if transaction was made online via storefront
@@ -141,15 +142,32 @@ export default function Orders({ sales, customers, products }: OrdersProps) {
                   <span className={`text-[10px] font-bold ${request.status === 'PENDING' ? 'text-amber-300' : request.status === 'CONFIRMED' ? 'text-emerald-300' : 'text-rose-300'}`}>{request.status === 'PENDING' ? 'Ожидает проверки' : request.status === 'CONFIRMED' ? 'Наличие подтверждено' : 'Товара нет'}</span>
                 </div>
                 <div className="text-xs text-slate-300 space-y-1">
-                  {(request.items || []).map((item: any) => (
-                    <p key={item.productId}>{item.productName} — {item.quantity} шт. <span className="text-amber-300">(остаток в системе: {item.stockAtRequest})</span></p>
-                  ))}
+                  {(request.items || []).map((item: any) => {
+                    const key = request.id + ':' + item.productId;
+                    const decision = typeof item.available === 'boolean' ? item.available : itemAvailability[key];
+                    return (
+                      <div key={item.productId} className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-black/20 px-2 py-2">
+                        <div className="min-w-0 flex-1">
+                          <p>{item.productName} — {item.quantity} шт.</p>
+                          <p className="text-[10px] text-slate-500">Остаток в системе: {item.stockAtRequest}</p>
+                        </div>
+                        {request.status === 'PENDING' ? (
+                          <div className="flex gap-1">
+                            <button type="button" onClick={() => setItemAvailability(prev => ({ ...prev, [key]: true }))} className={'rounded-md px-2 py-1 text-[10px] font-bold ' + (decision === true ? 'bg-emerald-600 text-white' : 'bg-emerald-600/15 text-emerald-300 border border-emerald-500/30')}>В наличии</button>
+                            <button type="button" onClick={() => setItemAvailability(prev => ({ ...prev, [key]: false }))} className={'rounded-md px-2 py-1 text-[10px] font-bold ' + (decision === false ? 'bg-rose-600 text-white' : 'bg-rose-600/15 text-rose-300 border border-rose-500/30')}>Нет</button>
+                          </div>
+                        ) : (
+                          <span className={'text-[10px] font-bold ' + (decision === true ? 'text-emerald-300' : 'text-rose-300')}>{decision === true ? 'В наличии' : 'Нет в наличии'}</span>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
                 <p className="text-[10px] text-slate-400">{request.orderType === 'pickup' ? 'Самовывоз' : 'Доставка'}{request.deliveryAddress ? ` · ${request.deliveryAddress}` : ''}</p>
                 {request.comment && <p className="text-[10px] text-slate-400">Комментарий: {request.comment}</p>}
                 {request.status === 'PENDING' ? (
                   <div className="flex flex-wrap gap-2 pt-1">
-                    <button type="button" onClick={() => updateStockRequest(request.id, 'CONFIRMED')} disabled={processingRequestId === request.id} className="px-3 py-2 rounded-lg bg-emerald-600 text-white text-[10px] font-bold disabled:opacity-50">{processingRequestId === request.id ? 'Оформление…' : 'Подтвердить заказ и оформить продажу'}</button>
+                    <button type="button" onClick={() => updateStockRequest(request.id, 'CONFIRMED', request.items || [])} disabled={processingRequestId === request.id || (request.items || []).some((item: any) => typeof item.available !== 'boolean' && typeof itemAvailability[request.id + ':' + item.productId] !== 'boolean')} className="px-3 py-2 rounded-lg bg-emerald-600 text-white text-[10px] font-bold disabled:opacity-50">{processingRequestId === request.id ? 'Оформление…' : 'Оформить доступные товары'}</button>
                     <button type="button" onClick={() => updateStockRequest(request.id, 'REJECTED')} className="px-3 py-2 rounded-lg bg-rose-600/20 text-rose-300 border border-rose-500/30 text-[10px] font-bold">Товара нет</button>
                   </div>
                 ) : (

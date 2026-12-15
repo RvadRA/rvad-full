@@ -372,8 +372,9 @@ router.get('/admin/stock-requests', requireAuth([UserRole.OWNER, UserRole.ADMIN]
 });
 
 router.patch('/admin/stock-requests/:id', requireAuth([UserRole.OWNER, UserRole.ADMIN]), async (req: any, res) => {
-  const { status, adminNote } = req.body;
+  const { status, adminNote, itemAvailability } = req.body;
   if (!['CONFIRMED', 'REJECTED'].includes(status)) return res.status(400).json({ error: 'Статус должен быть CONFIRMED или REJECTED.' });
+  if (status === 'CONFIRMED' && (!itemAvailability || typeof itemAvailability !== 'object')) return res.status(400).json({ error: 'Для каждого товара укажите наличие.' });
 
   try {
     if (status === 'REJECTED') {
@@ -392,7 +393,7 @@ router.patch('/admin/stock-requests/:id', requireAuth([UserRole.OWNER, UserRole.
       return res.json(request);
     }
 
-    // One atomic confirmation workflow: inventory correction (+requested qty), then sale (-same qty).
+    // Per-item confirmation: only items explicitly marked available are corrected into stock and sold.
     const result = await db.transaction(async (tx) => {
       const claimed = await tx.update(storefrontStockRequests)
         .set({ status: 'CONFIRMED', adminNote: typeof adminNote === 'string' ? adminNote.slice(0, 1000) : null, updatedAt: new Date() })
@@ -405,6 +406,14 @@ router.patch('/admin/stock-requests/:id', requireAuth([UserRole.OWNER, UserRole.
       }
 
       const request = claimed[0];
+      const reviewedItems = request.items.map((item: any) => {
+        const decision = itemAvailability[item.productId];
+        if (decision !== true && decision !== false) throw new Error('Укажите наличие для товара «' + item.productName + '».');
+        return { ...item, available: decision };
+      });
+      const availableItems = reviewedItems.filter((item: any) => item.available);
+      const unavailableItems = reviewedItems.filter((item: any) => !item.available);
+      if (availableItems.length === 0) throw new Error('Ни один товар не отмечен как имеющийся. Отклоните заявку или отметьте доступные позиции.');
       const customerRows = await tx.select().from(customers).where(eq(customers.id, request.customerId));
       if (!customerRows.length) throw new Error('Клиент заявки не найден.');
       const customer = customerRows[0];
@@ -414,7 +423,7 @@ router.patch('/admin/stock-requests/:id', requireAuth([UserRole.OWNER, UserRole.
       let totalBeforeDiscount = 0;
       const saleTimestamp = new Date();
 
-      for (const requestedItem of request.items) {
+      for (const requestedItem of availableItems) {
         const productRows = await tx.select().from(products).where(eq(products.id, requestedItem.productId));
         if (!productRows.length) throw new Error(`Товар «${requestedItem.productName}» больше не найден в каталоге.`);
         const product = productRows[0];
@@ -463,6 +472,7 @@ router.patch('/admin/stock-requests/:id', requireAuth([UserRole.OWNER, UserRole.
       }
 
       const saleId = `sf-${request.id}`;
+      const unavailableSummary = unavailableItems.length ? 'Отсутствуют: ' + unavailableItems.map((item: any) => item.productName + ' (' + item.quantity + ' шт.)').join(', ') + '.' : '';
       await tx.insert(saleTransactions).values({
         id: saleId,
         timestamp: saleTimestamp,
@@ -480,12 +490,12 @@ router.patch('/admin/stock-requests/:id', requireAuth([UserRole.OWNER, UserRole.
         synced: true,
         orderType: request.orderType,
         deliveryAddress: request.deliveryAddress,
-        comment: request.comment || undefined,
+        comment: [request.comment, unavailableSummary].filter(Boolean).join(' · ') || undefined,
       });
 
-      const completedNote = [typeof adminNote === 'string' ? adminNote.trim() : '', `Продажа оформлена: ${saleId}`].filter(Boolean).join(' · ').slice(0, 1000);
+      const completedNote = [typeof adminNote === 'string' ? adminNote.trim() : '', 'Продажа оформлена: ' + saleId, unavailableSummary].filter(Boolean).join(' · ').slice(0, 1000);
       const completed = await tx.update(storefrontStockRequests)
-        .set({ adminNote: completedNote, updatedAt: saleTimestamp })
+        .set({ items: reviewedItems, adminNote: completedNote, updatedAt: saleTimestamp })
         .where(eq(storefrontStockRequests.id, request.id))
         .returning();
       await tx.insert(securityAuditLogs).values({
@@ -497,7 +507,7 @@ router.patch('/admin/stock-requests/:id', requireAuth([UserRole.OWNER, UserRole.
         details: `Заявка ${request.id} оформлена в продажу ${saleId}. Выполнены корректировка остатка и списание. Сумма: ${finalPrice} руб.`,
         severity: 'INFO',
       });
-      return { request: completed[0], saleId, finalPrice };
+      return { request: completed[0], saleId, finalPrice, unavailableItems: unavailableItems.map((item: any) => ({ productName: item.productName, quantity: item.quantity })) };
     });
 
     const clientBotToken = process.env.TELEGRAM_BOT_TOKEN_CLIENT;
@@ -505,9 +515,9 @@ router.patch('/admin/stock-requests/:id', requireAuth([UserRole.OWNER, UserRole.
       const customer = await db.select({ telegramChatId: customers.telegramChatId }).from(customers).where(eq(customers.id, result.request.customerId));
       const chatId = customer[0]?.telegramChatId;
       if (chatId) void sendTelegramMessage(clientBotToken, Number(chatId),
-        `✅ <b>Ваш заказ оформлен!</b>\n\nНомер заказа: <code>${result.saleId}</code>\nСумма: ${result.finalPrice} руб.\nЗаказ зарегистрирован в системе магазина.`);
+        `✅ <b>Заказ оформлен</b>\n\nНомер заказа: <code>${result.saleId}</code>\nСумма доступных товаров: ${result.finalPrice} руб.\n${result.unavailableItems.length ? '⚠️ <b>Некоторых товаров нет в наличии:</b>\n' + result.unavailableItems.map((item: any) => '• ' + item.productName + ' — ' + item.quantity + ' шт.').join('\n') + '\nЭти позиции не включены в продажу, не списаны со склада и не оплачиваются. Магазин свяжется с вами по ним.' : 'Все товары подтверждены и оформлены.'}`);
     }
-    return res.json({ ...result.request, saleId: result.saleId, saleCreated: true, finalPrice: result.finalPrice });
+    return res.json({ ...result.request, saleId: result.saleId, saleCreated: true, finalPrice: result.finalPrice, unavailableItems: result.unavailableItems });
   } catch (error: any) {
     const statusCode = error.message === 'Заявка не найдена.' ? 404 : error.message.includes('уже') ? 409 : 400;
     return res.status(statusCode).json({ error: error.message });
@@ -531,7 +541,14 @@ router.get('/', requireCustomerAuth, async (req: any, res) => {
       .where(eq(storefrontStockRequests.customerId, customerId))
       .orderBy(desc(storefrontStockRequests.createdAt));
 
-    const mappedRequests = stockRequests.map(request => ({
+    // Once a stock-check request has been converted into a sale, show only
+    // the sale in customer history. Keeping both records creates a duplicate
+    // and leaves the customer seeing the obsolete "availability confirmed" card.
+    const requestsWithoutCompletedSale = stockRequests.filter(request =>
+      !(request.status === 'CONFIRMED' && orders.some(sale => sale.id === `sf-${request.id}`))
+    );
+
+    const mappedRequests = requestsWithoutCompletedSale.map(request => ({
       id: request.id,
       timestamp: request.createdAt,
       cashierName: 'Storefront: ' + request.customerName,
@@ -540,6 +557,7 @@ router.get('/', requireCustomerAuth, async (req: any, res) => {
         productName: item.productName,
         quantity: item.quantity,
         priceSell: item.priceSell,
+        available: item.available,
         priceBuy: 0,
         discountPercent: 0,
       })),

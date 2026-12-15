@@ -292,7 +292,8 @@ export default function CRM({
         file.name,
         file.type || 'application/octet-stream',
         fileData,
-        existingProductsPayload
+        existingProductsPayload,
+        categories.map(category => category.name)
       );
       if (parsedData && parsedData.items && parsedData.items.length > 0) {
         // Double check existences again vs latest state
@@ -336,9 +337,7 @@ export default function CRM({
           } else {
             setInvoiceSupplierNeedsSelection(true);
             setProcureSupplierId('');
-            setSupName(''); setSupCompany(detectedSupplier); setSupPhone(''); setEditingSupplier(null);
-            setActiveSubTab('suppliers'); setShowSupModal(true);
-            setImportFeedback(`Поставщик «${detectedSupplier}» не найден. Проверьте данные и добавьте его в базу; импорт пока не проводится.`);
+            setImportFeedback(`Поставщик «${detectedSupplier}» не найден. Выберите существующего поставщика или создайте нового ниже.`);
           }
         } else {
           setInvoiceSupplierName('');
@@ -1359,6 +1358,47 @@ export default function CRM({
               </div>
               {catalogImportResult && <p className="text-[10px] text-emerald-200">{catalogImportResult}</p>}
             </div>
+
+            {draftItems.length > 0 && (
+              <div className="rounded-xl border border-amber-500/40 bg-amber-500/5 p-3 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <p className="text-xs font-bold text-white">Поставщик из накладной</p>
+                    <p className="text-[10px] text-slate-400">Распознанная организация: {invoiceSupplierName || 'не определена'}</p>
+                  </div>
+                  <span className={invoiceSupplierNeedsSelection || !procureSupplierId ? "text-amber-300 text-[10px] font-bold" : "text-emerald-300 text-[10px] font-bold"}>
+                    {invoiceSupplierNeedsSelection || !procureSupplierId ? 'Требуется выбор' : 'Поставщик выбран'}
+                  </span>
+                </div>
+                <select
+                  value={procureSupplierId}
+                  onChange={(event) => {
+                    setProcureSupplierId(event.target.value);
+                    setInvoiceSupplierNeedsSelection(!event.target.value);
+                  }}
+                  className="w-full bg-[#1C1E26] border border-slate-700 rounded-lg p-2 text-xs text-white"
+                >
+                  <option value="">Выберите поставщика…</option>
+                  {suppliers.map(supplier => <option key={supplier.id} value={supplier.id}>{supplier.company || supplier.name}</option>)}
+                </select>
+                {invoiceSupplierName && !suppliers.some(s => (s.company || '').trim().toLocaleLowerCase('ru') === invoiceSupplierName.trim().toLocaleLowerCase('ru') || s.name.trim().toLocaleLowerCase('ru') === invoiceSupplierName.trim().toLocaleLowerCase('ru')) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSupName(invoiceSupplierName);
+                      setSupCompany(invoiceSupplierName);
+                      setSupPhone('');
+                      setEditingSupplier(null);
+                      setShowSupModal(true);
+                    }}
+                    className="px-3 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold"
+                  >
+                    Добавить распознанного поставщика
+                  </button>
+                )}
+                <p className="text-[10px] text-slate-400">Проведение накладной заблокировано, пока не выбран реальный поставщик из базы.</p>
+              </div>
+            )}
 
             {/* Real File Upload & Visual Drag and Drop Area */}
             <div className="space-y-3">

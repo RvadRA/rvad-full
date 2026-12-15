@@ -574,7 +574,7 @@ router.post('/:id/cancel', requireCustomerAuth, async (req: any, res) => {
       if (sale.status !== 'processing') throw new Error('Самостоятельная отмена доступна только до начала сборки. Обратитесь в магазин.');
       const updatedSale = await tx.update(saleTransactions)
         .set({ status: 'cancelled', comment: [sale.comment, 'Отменено клиентом' + (reason ? ': ' + reason : ''), (sale.paymentMethod === 'CASH' || sale.paymentMethod === 'CARD') ? 'Возврат оплаты требует подтверждения магазина' : ''].filter(Boolean).join(' · ') })
-        .where(and(eq(saleTransactions.id, orderId), eq(saleTransactions.customerId, customerId), eq(saleTransactions.status, 'processing')))
+        .where(and(eq(saleTransactions.id, saleLookupId), eq(saleTransactions.customerId, customerId), eq(saleTransactions.status, 'processing')))
         .returning();
       if (!updatedSale.length) throw new Error('Заказ уже изменился. Обновите историю заказов.');
 

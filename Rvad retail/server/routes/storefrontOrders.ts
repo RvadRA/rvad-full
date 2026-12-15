@@ -531,7 +531,14 @@ router.get('/', requireCustomerAuth, async (req: any, res) => {
       .where(eq(storefrontStockRequests.customerId, customerId))
       .orderBy(desc(storefrontStockRequests.createdAt));
 
-    const mappedRequests = stockRequests.map(request => ({
+    // Once a stock-check request has been converted into a sale, show only
+    // the sale in customer history. Keeping both records creates a duplicate
+    // and leaves the customer seeing the obsolete "availability confirmed" card.
+    const requestsWithoutCompletedSale = stockRequests.filter(request =>
+      !(request.status === 'CONFIRMED' && orders.some(sale => sale.id === `sf-${request.id}`))
+    );
+
+    const mappedRequests = requestsWithoutCompletedSale.map(request => ({
       id: request.id,
       timestamp: request.createdAt,
       cashierName: 'Storefront: ' + request.customerName,

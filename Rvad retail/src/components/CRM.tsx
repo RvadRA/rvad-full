@@ -126,7 +126,7 @@ export default function CRM({
         queryClient.invalidateQueries({ queryKey: ['suppliers'] }),
         queryClient.invalidateQueries({ queryKey: ['categories'] }),
       ]);
-      setCatalogImportResult('Готово: строк ' + result.rowsRead + '; поставщиков создано ' + result.suppliersCreated + '; товаров создано ' + result.productsCreated + '; товаров обновлено ' + result.productsUpdated + '. Наценка 25%. Остатки не менялись.');
+      setCatalogImportResult('Готово: строк ' + result.rowsRead + '; поставщиков создано ' + result.suppliersCreated + '; товаров создано ' + result.productsCreated + '; товаров обновлено ' + result.productsUpdated + '; новых категорий создано ' + result.categoriesCreated + '. Категории: ' + result.categories.join(', ') + '. Наценка 25%. Остатки не менялись.');
     } catch (error: any) {
       setCatalogImportResult('Ошибка импорта: ' + (error?.message || 'неизвестная ошибка'));
     } finally {
@@ -1350,7 +1350,7 @@ export default function CRM({
               <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
                 <div>
                   <p className="text-xs font-bold text-emerald-300">Массовое создание каталога из сводного Excel</p>
-                  <p className="text-[10px] text-slate-400">Создаёт поставщиков и товары, цена продажи = закупка +25%. Текущий складской остаток остаётся 0.</p>
+                  <p className="text-[10px] text-slate-400">ИИ распределяет товары по существующим категориям и создаёт новую только при необходимости. Цена продажи = закупка +25%; остаток остаётся 0.</p>
                 </div>
                 <button type="button" disabled={isCatalogImporting} onClick={() => catalogFileInputRef.current?.click()} className="px-3 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold disabled:opacity-50">
                   {isCatalogImporting ? 'Импорт…' : 'Импортировать каталог Excel'}

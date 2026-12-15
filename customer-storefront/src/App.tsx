@@ -2016,6 +2016,8 @@ export default function App() {
                              <div className="flex-1 pr-6">
                                <span className={`font-semibold ${t.textClass}`}>{item.name}</span>
                                <div className={`text-xs font-medium mt-0.5 ${t.mutedTextClass}`}>{item.quantity} шт × {formatPrice(item.price)}</div>
+                               {(item as any).available === false && <div className="mt-1 text-xs font-bold text-rose-600 dark:text-rose-400">Нет в наличии — не включён в заказ, оплата не начислена</div>}
+                               {(item as any).available === true && order.requiresStockCheck && <div className="mt-1 text-xs font-bold text-emerald-600 dark:text-emerald-400">Наличие подтверждено — заказ оформлен</div>}
                              </div>
                              <div className={`font-bold whitespace-nowrap ${t.textClass}`}>
                                {formatPrice(item.price * item.quantity)}

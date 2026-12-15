@@ -539,7 +539,7 @@ router.post('/:id/cancel', requireCustomerAuth, async (req: any, res) => {
         const request = requestRows[0];
         if (request.status !== 'PENDING') throw new Error('Эту заявку уже обработали. Обратитесь в магазин для отмены.');
         const updated = await tx.update(storefrontStockRequests)
-          .set({ status: 'REJECTED', adminNote: ['Отменено клиентом', reason].filter(Boolean).join(': ').slice(0, 1000), updatedAt: new Date() })
+          .set({ status: 'CANCELLED', adminNote: ['Отменено клиентом', reason].filter(Boolean).join(': ').slice(0, 1000), updatedAt: new Date() })
           .where(and(eq(storefrontStockRequests.id, orderId), eq(storefrontStockRequests.status, 'PENDING')))
           .returning();
         if (!updated.length) throw new Error('Заявка уже изменилась. Обновите историю заказов.');
@@ -652,7 +652,7 @@ router.get('/', requireCustomerAuth, async (req: any, res) => {
       paidCard: 0,
       paidDebt: 0,
       customerId: request.customerId,
-      status: request.status === 'REJECTED' ? 'cancelled' : 'processing',
+      status: request.status === 'REJECTED' || request.status === 'CANCELLED' ? 'cancelled' : 'processing',
       orderType: request.orderType,
       deliveryAddress: request.deliveryAddress,
       comment: request.comment,

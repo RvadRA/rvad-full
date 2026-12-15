@@ -1052,23 +1052,33 @@ export default function App() {
   };
 
   const handleRepeatOrder = (order: Order) => {
-    SoundEngine.playSuccess();
+    let skipped = 0;
     setCart(prev => {
-      let updated = [...prev];
+      const updated = [...prev];
       order.items.forEach(orderItem => {
         const prod = productsData.find(p => p.id === orderItem.id);
-        if (prod) {
-          const existing = updated.find(u => u.id === orderItem.id);
-          if (existing) {
-            existing.quantity += orderItem.quantity;
-          } else {
-            updated.push({ ...prod, quantity: orderItem.quantity });
-          }
+        if (!prod) {
+          skipped += 1;
+          return;
         }
+        const existing = updated.find(item => item.id === orderItem.id);
+        const currentQuantity = existing?.quantity ?? 0;
+        const available = Math.max(0, prod.stock ?? 0);
+        const quantityToAdd = Math.min(orderItem.quantity, Math.max(0, available - currentQuantity));
+        if (quantityToAdd <= 0) {
+          skipped += 1;
+          return;
+        }
+        if (existing) existing.quantity += quantityToAdd;
+        else updated.push({ ...prod, quantity: quantityToAdd });
+        if (quantityToAdd < orderItem.quantity) skipped += 1;
       });
       return updated;
     });
-    setQuickOrderNotice(`Товары из заказа ${order.id} добавлены в корзину!`);
+    SoundEngine.playSuccess();
+    setQuickOrderNotice(skipped
+      ? `Повтор заказа ${order.id}: часть товаров недоступна или ограничена остатком.`
+      : `Товары из заказа ${order.id} добавлены в корзину!`);
     setActiveTab('cart');
     setTimeout(() => setQuickOrderNotice(null), 4000);
   };
@@ -1083,6 +1093,14 @@ export default function App() {
     );
 
     if (matchedProd) {
+      const currentQuantity = cart.find(item => item.id === matchedProd.id)?.quantity ?? 0;
+      const available = Math.max(0, matchedProd.stock ?? 0);
+      if (!Number.isInteger(quickArticleQty) || quickArticleQty < 1 || quickArticleQty + currentQuantity > available) {
+        setQuickOrderNotice(available <= currentQuantity
+          ? 'Товар отсутствует на складе или уже достигнут лимит.'
+          : `Доступно для добавления: ${available - currentQuantity} шт.`);
+        return;
+      }
       SoundEngine.playSuccess();
       setCart(prev => {
         const existing = prev.find(item => item.id === matchedProd.id);

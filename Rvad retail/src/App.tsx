@@ -817,7 +817,8 @@ function AppContent() {
     const sup = suppliers.find(s => s.id === supplierId);
     if (sup) {
       if (isCredit) {
-        await api.suppliers.update(supplierId, { debt: sup.debt + (quantity * priceBuy) });
+        // Atomic increment prevents lost updates when one invoice contains multiple products.
+        await api.suppliers.incrementDebt(supplierId, Math.round(quantity * priceBuy));
       } else {
         // Paid cash: create business expense instead of increasing debt!
         await api.expenses.create({

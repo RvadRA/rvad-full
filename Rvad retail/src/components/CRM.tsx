@@ -86,7 +86,7 @@ export default function CRM({
   const [procureProductId, setProcureProductId] = useState<string>(products[0]?.id || '');
   const [procureQty, setProcureQty] = useState<number>(50);
   const [procurePriceBuy, setProcurePriceBuy] = useState<number>(products[0]?.priceBuy || 100);
-  const [procureSupplierId, setProcureSupplierId] = useState<string>(suppliers[0]?.id || 'sup-1');
+  const [procureSupplierId, setProcureSupplierId] = useState<string>(suppliers[0]?.id || '');
   const [procureIsCredit, setProcureIsCredit] = useState<boolean>(true);
 
   // Batch Invoice Importer States
@@ -147,17 +147,26 @@ export default function CRM({
     setTimeout(() => setImportFeedback(''), 4000);
   };
 
+  const createUniqueDraftBarcode = (reservedCodes: Set<string>) => {
+    let barcode = '';
+    do {
+      barcode = `200${Math.floor(1000000000 + Math.random() * 9000000000)}`;
+    } while (reservedCodes.has(barcode));
+    reservedCodes.add(barcode);
+    return barcode;
+  };
+
   const handleGenerateMissingBarcodes = () => {
     let count = 0;
+    const reservedCodes = new Set([
+      ...products.map(product => product.barcode).filter(Boolean),
+      ...draftItems.map(item => item.barcode?.trim()).filter(Boolean) as string[]
+    ]);
     setDraftItems(prev => prev.map(item => {
       if (!item.barcode || item.barcode.trim() === '') {
         count++;
-        const localCode = `200${Math.floor(1000000000 + Math.random() * 9000000000)}`;
-        return {
-          ...item,
-          barcode: localCode,
-          isNew: !products.some(p => p.barcode === localCode)
-        };
+        const localCode = createUniqueDraftBarcode(reservedCodes);
+        return { ...item, barcode: localCode, isNew: !products.some(p => p.barcode === localCode) };
       }
       return item;
     }));
@@ -181,7 +190,11 @@ export default function CRM({
   };
 
   const handleGenerateSingleBarcode = (idx: number) => {
-    const localCode = `200${Math.floor(1000000000 + Math.random() * 9000000000)}`;
+    const reservedCodes = new Set([
+      ...products.map(product => product.barcode).filter(Boolean),
+      ...draftItems.filter((_, index) => index !== idx).map(item => item.barcode?.trim()).filter(Boolean) as string[]
+    ]);
+    const localCode = createUniqueDraftBarcode(reservedCodes);
     handleUpdateDraftItem(idx, {
       barcode: localCode,
       isNew: !products.some(p => p.barcode === localCode)
@@ -248,11 +261,32 @@ export default function CRM({
       );
       if (parsedData && parsedData.items && parsedData.items.length > 0) {
         // Double check existences again vs latest state
-        const itemsWithExits = parsedData.items.map((item: any) => ({
-          ...item,
-          isNew: !products.some(p => p.barcode === item.barcode),
-          priceSell: item.priceSell || Math.round((item.priceBuy || 100) * 1.35)
-        }));
+        const normalizeName = (value: string) => value
+          .toLocaleLowerCase('ru')
+          .replace(/[ё]/g, 'е')
+          .replace(/[^\p{L}\p{N}]+/gu, ' ')
+          .trim();
+        const itemsWithExits = parsedData.items
+          .filter((item: any) => item && typeof item.name === 'string' && item.name.trim())
+          .map((item: any) => {
+            const barcode = typeof item.barcode === 'string' ? item.barcode.trim() : '';
+            const nameKey = normalizeName(item.name);
+            const matchedProduct = products.find(p =>
+              (barcode && p.barcode === barcode) ||
+              normalizeName(p.name) === nameKey
+            );
+            return {
+              ...item,
+              barcode,
+              isNew: !matchedProduct,
+              matchedProductId: matchedProduct?.id,
+              priceBuy: Number(item.priceBuy),
+              priceSell: Number.isFinite(Number(item.priceSell)) ? Number(item.priceSell) : 0
+            };
+          });
+        if (itemsWithExits.length === 0) {
+          throw new Error('В файле не удалось найти корректные строки товаров. Ничего не было добавлено.');
+        }
         setDraftItems(itemsWithExits);
         setImportFeedback(`✅ Файл "${file.name}" успешно распознан ИИ! Загружено позиций: ${parsedData.items.length}`);
       } else {
@@ -269,8 +303,47 @@ export default function CRM({
 
   const handleCommitBatchInvoice = async () => {
     if (draftItems.length === 0) return;
-    if (!procureSupplierId) {
-      alert('Пожалуйста, выберите поставщика для проведения данной накладной!');
+    const selectedSupplier = suppliers.find(supplier => supplier.id === procureSupplierId);
+    if (!selectedSupplier) {
+      alert('Поставщик не выбран или отсутствует в базе. Сначала добавьте поставщика в разделе «Поставщики», затем выберите его для импорта. Импорт остановлен без изменений.');
+      return;
+    }
+
+    const normalizeName = (value: string) => value
+      .toLocaleLowerCase('ru')
+      .replace(/[ё]/g, 'е')
+      .replace(/[^\p{L}\p{N}]+/gu, ' ')
+      .trim();
+    const duplicateNames: string[] = [];
+    for (let index = 0; index < draftItems.length; index++) {
+      const current = draftItems[index];
+      const duplicate = draftItems.some((other, otherIndex) =>
+        otherIndex !== index &&
+        ((current.barcode?.trim() && other.barcode?.trim() === current.barcode.trim()) ||
+          normalizeName(other.name) === normalizeName(current.name))
+      );
+      if (duplicate) duplicateNames.push(current.name);
+    }
+    if (duplicateNames.length > 0) {
+      alert(`В накладной найдены повторяющиеся позиции: ${duplicateNames.join(', ')}. Удалите или проверьте дубликаты в предварительном списке перед импортом.`);
+      return;
+    }
+
+    const invalidItems = draftItems.filter(item =>
+      !item.name?.trim() ||
+      !Number.isInteger(Number(item.qty)) || Number(item.qty) <= 0 ||
+      !Number.isFinite(Number(item.priceBuy)) || Number(item.priceBuy) < 0 ||
+      !Number.isFinite(Number(item.priceSell)) || Number(item.priceSell) < 0 ||
+      !item.category?.trim()
+    );
+    if (invalidItems.length > 0) {
+      alert(`Проверьте ${invalidItems.length} позиций: нужны название, категория, целое количество больше нуля и корректные цены не меньше нуля. Импорт не выполнен.`);
+      return;
+    }
+
+    const missingBarcodes = draftItems.filter(item => !item.barcode?.trim());
+    if (missingBarcodes.length > 0) {
+      alert(`У ${missingBarcodes.length} позиций отсутствует штрихкод. Нажмите «Сгенерировать пустые ШК» или заполните код вручную перед импортом.`);
       return;
     }
 
@@ -282,6 +355,7 @@ export default function CRM({
     let totalValue = 0;
 
     const localCategories = [...categories];
+    const usedSkus = new Set(products.map(product => product.sku).filter(Boolean));
 
     try {
       for (const item of draftItems) {
@@ -307,7 +381,11 @@ export default function CRM({
           }
         }
 
-        const matched = barcodeToUse ? products.find(p => p.barcode === barcodeToUse) : null;
+        const normalizedItemName = normalizeName(item.name);
+        const matched = products.find(p =>
+          (barcodeToUse && p.barcode === barcodeToUse) ||
+          normalizeName(p.name) === normalizedItemName
+        );
         const itemCost = item.qty * item.priceBuy;
         totalValue += itemCost;
 
@@ -328,7 +406,7 @@ export default function CRM({
           itemsProcessedCount++;
         } else {
           // New item - register first, then restock inside App state
-          const generatedProductId = `prod-${Math.floor(1000 + Math.random() * 9000)}`;
+          const generatedProductId = `prod-${crypto.randomUUID()}`;
           
           let prefix = 'UN';
           if (item.category) {
@@ -338,20 +416,20 @@ export default function CRM({
             prefix = catObj?.skuPrefix || catClean.slice(0, 2).toUpperCase().replace(/[^A-ZА-Я0-9]/g, '') || 'UN';
           }
           
-          const prefixProducts = products.filter(p => p.sku && p.sku.startsWith(`${prefix}-`));
           let maxNum = 0;
-          prefixProducts.forEach(p => {
-            const parts = p.sku.split('-');
-            if (parts.length > 1) {
-              const num = parseInt(parts[1], 10);
-              if (!isNaN(num) && num > maxNum) {
-                maxNum = num;
-              }
-            }
-          });
-          const nextNum = maxNum + 1;
-          const zeroPadded = String(nextNum).padStart(3, '0');
-          const generatedSku = `${prefix}-${zeroPadded}`;
+          for (const existingSku of usedSkus) {
+            if (!existingSku.startsWith(`${prefix}-`)) continue;
+            const parts = existingSku.split('-');
+            const num = parts.length > 1 ? parseInt(parts[1], 10) : NaN;
+            if (Number.isFinite(num) && num > maxNum) maxNum = num;
+          }
+          let nextNum = maxNum + 1;
+          let generatedSku = `${prefix}-${String(nextNum).padStart(3, '0')}`;
+          while (usedSkus.has(generatedSku)) {
+            nextNum++;
+            generatedSku = `${prefix}-${String(nextNum).padStart(3, '0')}`;
+          }
+          usedSkus.add(generatedSku);
 
           // Add new product with 0 stock initially to register it
           await onAddProduct({
@@ -364,7 +442,7 @@ export default function CRM({
             priceSell: item.priceSell || Math.round(item.priceBuy * 1.35), // Default 35% margin markup
             priceWholesale: Math.round(item.priceBuy * 1.25),
             stock: 0,
-            unit: 'шт.',
+            unit: (item as any).unit || 'шт.',
             minStock: 5,
             supplierId: procureSupplierId
           } as any);
@@ -1400,11 +1478,17 @@ export default function CRM({
                         <th className="p-2.5 text-center w-[15%]">Закуп (шт.)</th>
                         <th className="p-2.5 text-center w-[15%]">Продажа (шт.)</th>
                         <th className="p-2.5 text-center w-[8%]">Маркер</th>
+                        <th className="p-2.5 text-center">Действие</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-800/50 text-slate-300">
                       {draftItems.map((item, idx) => {
                         const markup = item.priceSell && item.priceBuy ? Math.round(((item.priceSell - item.priceBuy) / item.priceBuy) * 100) : 0;
+                        const duplicate = draftItems.some((other, otherIdx) =>
+                          otherIdx !== idx &&
+                          ((item.barcode?.trim() && other.barcode?.trim() === item.barcode.trim()) ||
+                            other.name.trim().toLocaleLowerCase('ru') === item.name.trim().toLocaleLowerCase('ru'))
+                        );
                         return (
                           <tr key={idx} className="hover:bg-slate-900/20 bg-[#161920]">
                             {/* Product Name & Barcodes Inline Editing */}
@@ -1495,6 +1579,16 @@ export default function CRM({
                                 </span>
                               )}
                             </td>
+                            <td className="p-2.5 text-center space-y-1">
+                              {duplicate && <span className="block text-[9px] text-amber-400 font-bold">ДУБЛЬ</span>}
+                              <button
+                                type="button"
+                                onClick={() => setDraftItems(prev => prev.filter((_, itemIndex) => itemIndex !== idx))}
+                                className="text-[10px] text-rose-400 hover:text-rose-300 underline"
+                              >
+                                Удалить
+                              </button>
+                            </td>
                           </tr>
                         );
                       })}
@@ -1507,6 +1601,11 @@ export default function CRM({
                   {draftItems.map((item, idx) => {
                     const markup = item.priceSell && item.priceBuy ? Math.round(((item.priceSell - item.priceBuy) / item.priceBuy) * 100) : 0;
                     const isCardFocused = focusedItemIndex === idx;
+                    const hasDuplicate = draftItems.some((other, otherIdx) =>
+                      otherIdx !== idx &&
+                      ((item.barcode?.trim() && other.barcode?.trim() === item.barcode.trim()) ||
+                        other.name.trim().toLocaleLowerCase('ru').replace(/[ё]/g, 'е') === item.name.trim().toLocaleLowerCase('ru').replace(/[ё]/g, 'е'))
+                    );
                     
                     return (
                       <div
@@ -1550,7 +1649,12 @@ export default function CRM({
                         </div>
 
                         {/* Status tag */}
-                        <div className="flex gap-2 mb-4">
+                        <div className="flex gap-2 mb-4 flex-wrap">
+                          {hasDuplicate && (
+                            <span className="bg-amber-500/10 text-amber-400 border border-amber-500/20 px-2.5 py-0.5 rounded-lg text-[9px] font-mono font-bold">
+                              ⚠ ДУБЛЬ — проверьте позицию
+                            </span>
+                          )}
                           {item.isNew ? (
                             <span className="bg-amber-500/10 text-amber-500 border border-amber-500/15 px-2.5 py-0.5 rounded-lg text-[9px] font-mono font-bold">
                               🆕 Новый товар

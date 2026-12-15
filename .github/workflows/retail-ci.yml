@@ -1,0 +1,42 @@
+name: RVAD Retail checks
+
+on:
+  pull_request:
+    paths:
+      - "Rvad retail/**"
+      - ".github/workflows/retail-ci.yml"
+  push:
+    branches:
+      - main
+    paths:
+      - "Rvad retail/**"
+      - ".github/workflows/retail-ci.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  retail-checks:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: "Rvad retail"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: "Rvad retail/package-lock.json"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: TypeScript check
+        run: npm run lint
+
+      - name: Production build
+        run: npm run build

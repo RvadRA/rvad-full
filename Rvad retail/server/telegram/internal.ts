@@ -279,7 +279,9 @@ export async function handleInternalBotUpdate(token: string, message: any) {
         }
       }
 
-      await sendTelegramMessage(token, chatId, `🛍️ <b>Последние 5 интернет-заказов:</b>`);
+      if (storefrontSales.length > 0) {
+        await sendTelegramMessage(token, chatId, `🛍️ <b>Последние 5 интернет-заказов:</b>`);
+      }
 
       for (const sale of storefrontSales) {
       const itemsList = Array.isArray(sale.items) ? sale.items : [];

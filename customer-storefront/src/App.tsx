@@ -439,8 +439,6 @@ export default function App() {
             categoryId: matchedCat ? matchedCat.id : 'all',
             unit: p.unit,
             article: p.sku,
-            rating: 4.8,
-            ratingCount: 12,
             isPromo: p.isPromo,
             promoLabel: p.promoLabel,
             originalPrice: p.originalPriceSell,
@@ -1216,7 +1214,7 @@ export default function App() {
 
       const timestamp = new Date().toLocaleTimeString('ru-RU');
       setSystemLogs(prev => [
-        `[${timestamp}] [ORDER] Заказ ${result.orderId} создан в базе Rvad retail. Сумма: ${Math.round(result.finalPrice / 100)} руб.`,
+        `[${timestamp}] [ORDER] Заказ ${result.orderId} создан в базе Rvad retail. Сумма: ${formatPrice(result.finalPrice)}`,
         `[${timestamp}] [STOCK] Списание товаров со склада выполнено автоматически.`,
         ...prev,
       ]);
@@ -1567,11 +1565,19 @@ export default function App() {
                 </button>
               </div>
               <div className="px-2 pb-2 flex flex-col flex-1">
-                <div className="flex items-center gap-1 mb-1">
-                  <Star className="w-3 h-3 text-yellow-500 fill-yellow-500" />
-                  <span className={`text-[10px] font-bold ${t.mutedTextClass}`}>{product.rating || 4.8}</span>
-                  <span className={`text-[10px] opacity-60 ${t.mutedTextClass}`}>({product.ratingCount || Math.floor(Math.random() * 50) + 10})</span>
-                </div>
+                {(product.rating !== undefined || (product.ratingCount ?? 0) > 0) && (
+                  <div className="flex items-center gap-1 mb-1">
+                    {product.rating !== undefined && (
+                      <>
+                        <Star className="w-3 h-3 text-yellow-500 fill-yellow-500" />
+                        <span className={`text-[10px] font-bold ${t.mutedTextClass}`}>{product.rating.toFixed(1)}</span>
+                      </>
+                    )}
+                    {(product.ratingCount ?? 0) > 0 && (
+                      <span className={`text-[10px] opacity-60 ${t.mutedTextClass}`}>({product.ratingCount} отзывов)</span>
+                    )}
+                  </div>
+                )}
                 <h3 className={`text-xs sm:text-sm font-semibold tracking-tight leading-snug mb-1 line-clamp-2 ${t.textClass}`}>
                   {product.name}
                 </h3>
@@ -2707,11 +2713,19 @@ export default function App() {
                   )}
                 </div>
                 <div className="p-5 sm:p-6 space-y-4">
-                  <div className="flex items-center gap-2 mb-1">
-                    <Star className="w-4 h-4 text-yellow-500 fill-yellow-500" />
-                    <span className={`text-xs font-bold ${t.textClass}`}>{quickViewProduct.rating || 4.8} / 5</span>
-                    <span className={`text-xs opacity-60 ${t.mutedTextClass}`}>({quickViewProduct.ratingCount || Math.floor(Math.random() * 50) + 10} отзывов)</span>
-                  </div>
+                  {(quickViewProduct.rating !== undefined || (quickViewProduct.ratingCount ?? 0) > 0) && (
+                    <div className="flex items-center gap-2 mb-1">
+                      {quickViewProduct.rating !== undefined && (
+                        <>
+                          <Star className="w-4 h-4 text-yellow-500 fill-yellow-500" />
+                          <span className={`text-xs font-bold ${t.textClass}`}>{quickViewProduct.rating.toFixed(1)} / 5</span>
+                        </>
+                      )}
+                      {(quickViewProduct.ratingCount ?? 0) > 0 && (
+                        <span className={`text-xs opacity-60 ${t.mutedTextClass}`}>({quickViewProduct.ratingCount} отзывов)</span>
+                      )}
+                    </div>
+                  )}
                   <h2 className={`text-xl sm:text-2xl font-black tracking-tight leading-tight ${t.textClass}`}>
                     {quickViewProduct.name}
                   </h2>

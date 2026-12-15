@@ -114,7 +114,7 @@ router.post('/import-catalog', requireAuth([UserRole.OWNER, UserRole.ADMIN]), ca
         const supplierId = supplierIds.get(normalizeCatalogText(row.supplier))!;
         const unitCost = row.totalCost / row.quantity;
         const priceBuy = Math.round(unitCost);
-        const priceSell = Math.round(unitCost * 1.25);
+        const priceSell = Math.round(priceBuy * 1.25);
         const existing = productMap.get(key);
         if (existing) {
           await tx.update(products).set({ priceBuy, priceSell, supplierId, unit: row.unit }).where(eq(products.id, existing.id));

@@ -380,7 +380,19 @@ router.patch('/admin/stock-requests/:id', requireAuth([UserRole.OWNER, UserRole.
       .where(eq(storefrontStockRequests.id, req.params.id))
       .returning();
     if (!updated.length) return res.status(404).json({ error: 'Заявка не найдена.' });
-    return res.json(updated[0]);
+    const request = updated[0];
+    const clientBotToken = process.env.TELEGRAM_BOT_TOKEN_CLIENT;
+    if (clientBotToken) {
+      const customer = await db.select({ telegramChatId: customers.telegramChatId }).from(customers).where(eq(customers.id, request.customerId));
+      const chatId = customer[0]?.telegramChatId;
+      if (chatId) {
+        const statusText = status === 'CONFIRMED'
+          ? 'Администратор подтвердил наличие. Магазин свяжется с вами для завершения заказа.'
+          : 'К сожалению, администратор подтвердил, что товара сейчас нет в наличии. Магазин свяжется с вами.';
+        void sendTelegramMessage(clientBotToken, Number(chatId), `🔔 <b>Обновление по заявке ${request.id}</b>\\n\\n${statusText}`);
+      }
+    }
+    return res.json(request);
   } catch (error: any) {
     return res.status(500).json({ error: error.message });
   }

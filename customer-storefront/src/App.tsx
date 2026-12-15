@@ -2669,8 +2669,21 @@ export default function App() {
     </div>
   );
 
-  if (!currentUser) {
-    return renderAuthGate();
+  // Guests can browse the catalog, save favorites, and build a cart.
+  // Authentication is required only for checkout and customer account pages.
+  if (!currentUser && ['checkout', 'history', 'profile', 'success'].includes(activeTab)) {
+    return (
+      <>
+        {renderAuthGate()}
+        <button
+          type="button"
+          onClick={() => setActiveTab('catalog')}
+          className="fixed bottom-6 left-1/2 -translate-x-1/2 z-20 rounded-full px-5 py-3 bg-white text-gray-800 shadow-lg border border-gray-200 text-sm font-bold"
+        >
+          Продолжить просмотр товаров
+        </button>
+      </>
+    );
   }
 
   return (

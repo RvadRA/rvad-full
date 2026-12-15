@@ -31,7 +31,10 @@ export default function Orders({ sales, customers, products }: OrdersProps) {
     },
     refetchInterval: 15000,
   });
+  const [processingRequestId, setProcessingRequestId] = useState<string | null>(null);
   const updateStockRequest = async (id: string, status: 'CONFIRMED' | 'REJECTED') => {
+    if (processingRequestId) return;
+    setProcessingRequestId(id);
     const token = localStorage.getItem('jwt_token');
     const response = await fetch(`/api/storefront/orders/admin/stock-requests/${encodeURIComponent(id)}`, {
       method: 'PATCH',
@@ -41,9 +44,15 @@ export default function Orders({ sales, customers, products }: OrdersProps) {
     if (!response.ok) {
       const error = await response.json().catch(() => ({}));
       alert(error.error || 'Не удалось обновить заявку.');
+      setProcessingRequestId(null);
       return;
     }
+    const result = await response.json();
     queryClient.invalidateQueries({ queryKey: ['storefront-stock-requests'] });
+    queryClient.invalidateQueries({ queryKey: ['sales'] });
+    queryClient.invalidateQueries({ queryKey: ['products'] });
+    setProcessingRequestId(null);
+    if (status === 'CONFIRMED' && result.saleId) alert(`Заказ оформлен. Продажа №${result.saleId}. Выполнены корректировка остатков и списание заказанного количества.`);
   };
 
   // Helper to determine if transaction was made online via storefront
@@ -112,24 +121,24 @@ export default function Orders({ sales, customers, products }: OrdersProps) {
       <section className="bg-[#161920] p-5 rounded-2xl border border-amber-500/30 shadow-lg space-y-3">
         <div className="flex items-center justify-between gap-3">
           <h3 className="text-sm font-bold text-amber-300">Заявки с сайта — проверить наличие</h3>
-          <span className="text-xs font-mono text-amber-200">{(stockRequestsQuery.data || []).filter((item: any) => item.status === 'PENDING').length} ожидают</span>
+          <span className="text-xs font-mono text-amber-200">{(stockRequestsQuery.data || []).filter((item: any) => item.status === 'PENDING').length} ожидают · всего {(stockRequestsQuery.data || []).length}</span>
         </div>
         {stockRequestsQuery.isLoading ? (
           <p className="text-xs text-slate-400">Загрузка заявок…</p>
         ) : stockRequestsQuery.isError ? (
           <p className="text-xs text-rose-300">Не удалось загрузить заявки. Проверьте права доступа и подключение.</p>
-        ) : (stockRequestsQuery.data || []).filter((item: any) => item.status === 'PENDING').length === 0 ? (
-          <p className="text-xs text-slate-500">Новых заявок на проверку наличия нет.</p>
+        ) : (stockRequestsQuery.data || []).length === 0 ? (
+          <p className="text-xs text-slate-500">Заявок с сайта пока нет.</p>
         ) : (
           <div className="space-y-3">
-            {(stockRequestsQuery.data || []).filter((item: any) => item.status === 'PENDING').map((request: any) => (
+            {[...(stockRequestsQuery.data || [])].sort((a: any, b: any) => (a.status === 'PENDING' ? -1 : 1) - (b.status === 'PENDING' ? -1 : 1)).map((request: any) => (
               <div key={request.id} className="rounded-xl border border-slate-700 bg-[#1C1E26] p-3 space-y-2">
                 <div className="flex flex-wrap justify-between gap-2">
                   <div>
                     <p className="text-xs font-bold text-white">Заявка {request.id}</p>
                     <p className="text-[10px] text-slate-400">{new Date(request.createdAt).toLocaleString('ru-RU')} · {request.customerName} · {request.customerPhone}</p>
                   </div>
-                  <span className="text-[10px] font-bold text-amber-300">Нужна проверка</span>
+                  <span className={`text-[10px] font-bold ${request.status === 'PENDING' ? 'text-amber-300' : request.status === 'CONFIRMED' ? 'text-emerald-300' : 'text-rose-300'}`}>{request.status === 'PENDING' ? 'Ожидает проверки' : request.status === 'CONFIRMED' ? 'Наличие подтверждено' : 'Товара нет'}</span>
                 </div>
                 <div className="text-xs text-slate-300 space-y-1">
                   {(request.items || []).map((item: any) => (
@@ -138,11 +147,14 @@ export default function Orders({ sales, customers, products }: OrdersProps) {
                 </div>
                 <p className="text-[10px] text-slate-400">{request.orderType === 'pickup' ? 'Самовывоз' : 'Доставка'}{request.deliveryAddress ? ` · ${request.deliveryAddress}` : ''}</p>
                 {request.comment && <p className="text-[10px] text-slate-400">Комментарий: {request.comment}</p>}
-                <div className="flex flex-wrap gap-2 pt-1">
-                  <button type="button" onClick={() => updateStockRequest(request.id, 'CONFIRMED')} className="px-3 py-2 rounded-lg bg-emerald-600 text-white text-[10px] font-bold">Наличие подтверждено</button>
-                  <button type="button" onClick={() => updateStockRequest(request.id, 'REJECTED')} className="px-3 py-2 rounded-lg bg-rose-600/20 text-rose-300 border border-rose-500/30 text-[10px] font-bold">Товара нет</button>
-                </div>
-                <p className="text-[10px] text-slate-500">Подтверждение заявки не списывает товар и не создаёт продажу. После проверки оформите продажу через кассу.</p>
+                {request.status === 'PENDING' ? (
+                  <div className="flex flex-wrap gap-2 pt-1">
+                    <button type="button" onClick={() => updateStockRequest(request.id, 'CONFIRMED')} disabled={processingRequestId === request.id} className="px-3 py-2 rounded-lg bg-emerald-600 text-white text-[10px] font-bold disabled:opacity-50">{processingRequestId === request.id ? 'Оформление…' : 'Подтвердить заказ и оформить продажу'}</button>
+                    <button type="button" onClick={() => updateStockRequest(request.id, 'REJECTED')} className="px-3 py-2 rounded-lg bg-rose-600/20 text-rose-300 border border-rose-500/30 text-[10px] font-bold">Товара нет</button>
+                  </div>
+                ) : (
+                  <p className="text-[10px] text-slate-400">{request.status === 'CONFIRMED' ? 'Заказ оформлен как продажа. Выполнены корректировка остатков и списание заказанного количества.' : 'Заявка отклонена: товара нет в наличии.'}</p>
+                )}
               </div>
             ))}
           </div>

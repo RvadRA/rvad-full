@@ -242,8 +242,7 @@ export async function handleInternalBotUpdate(token: string, message: any) {
       console.log(`[Internal Bot] Fetching orders for chatId: ${chatId}...`);
       const latestSales = await db.select().from(saleTransactions)
         .orderBy(desc(saleTransactions.timestamp));
-      const pendingStockRequests = await db.select().from(storefrontStockRequests)
-        .where(eq(storefrontStockRequests.status, 'PENDING'))
+      const stockRequests = await db.select().from(storefrontStockRequests)
         .orderBy(desc(storefrontStockRequests.createdAt));
       
       console.log(`[Internal Bot] Total sales in DB: ${latestSales.length}`);
@@ -258,23 +257,25 @@ export async function handleInternalBotUpdate(token: string, message: any) {
 
       console.log(`[Internal Bot] Matched storefront sales: ${storefrontSales.length}`);
 
-      if (storefrontSales.length === 0 && pendingStockRequests.length === 0) {
+      if (storefrontSales.length === 0 && stockRequests.length === 0) {
         await sendTelegramMessage(token, chatId, `🛍️ <b>Интернет-заказов и заявок на проверку пока нет.</b>`, ownerKeyboardMarkup);
         return;
       }
 
-      if (pendingStockRequests.length > 0) {
-        await sendTelegramMessage(token, chatId, `⚠️ <b>Заявки с сайта, ожидающие проверки (${pendingStockRequests.length}):</b>`);
-        for (const request of pendingStockRequests.slice(0, 10)) {
+      if (stockRequests.length > 0) {
+        const pendingCount = stockRequests.filter(request => request.status === 'PENDING').length;
+        await sendTelegramMessage(token, chatId, `📋 <b>Заявки с сайта (${stockRequests.length}); ожидают проверки: ${pendingCount}</b>`);
+        for (const request of stockRequests.slice(0, 10)) {
           const requestItems = (request.items || []).map((item: any) => `• ${item.productName} — ${item.quantity} шт. (остаток: ${item.stockAtRequest})`).join('\n');
           const requestText = `🧾 <b>Заявка:</b> <code>${request.id}</code>\n` +
+            `📌 <b>Статус:</b> ${request.status === 'PENDING' ? 'Ожидает проверки' : request.status === 'CONFIRMED' ? 'Наличие подтверждено' : 'Товара нет'}\n` +
             `👤 <b>Клиент:</b> ${request.customerName}\n` +
             `📞 <b>Телефон:</b> ${request.customerPhone}\n` +
             `📦 <b>Получение:</b> ${request.orderType === 'pickup' ? 'Самовывоз' : 'Доставка'}\n` +
             (request.deliveryAddress ? `📍 <b>Адрес:</b> ${request.deliveryAddress}\n` : '') +
             `🛒 <b>Товары:</b>\n${requestItems}\n` +
             (request.comment ? `💬 <b>Комментарий:</b> ${request.comment}\n` : '') +
-            `\nПроверьте фактическое наличие и обновите заявку в панели управления.`;
+            `\n${request.status === 'PENDING' ? 'Проверьте фактическое наличие и обновите заявку в панели управления.' : request.status === 'CONFIRMED' ? 'Наличие подтверждено. Оформите продажу через POS после актуализации остатков.' : 'Заявка отклонена.'}`;
           await sendTelegramMessage(token, chatId, requestText);
         }
       }

@@ -102,6 +102,23 @@ export const saleTransactions = pgTable('sale_transactions', {
   comment: text('comment'),
 });
 
+export const storefrontStockRequests = pgTable('storefront_stock_requests', {
+  id: text('id').primaryKey(),
+  customerId: text('customer_id').notNull().references(() => customers.id, { onDelete: 'cascade' }),
+  customerName: text('customer_name').notNull(),
+  customerPhone: text('customer_phone').notNull(),
+  items: jsonb('items').$type<{ productId: string; productName: string; quantity: number; stockAtRequest: number; priceSell: number }[]>().notNull(),
+  totalPrice: integer('total_price').notNull(),
+  orderType: text('order_type').$type<'delivery' | 'pickup'>().notNull(),
+  deliveryAddress: text('delivery_address'),
+  comment: text('comment'),
+  paymentMethod: text('payment_method').$type<'CASH' | 'CARD' | 'DEBT'>().notNull(),
+  status: text('status').$type<'PENDING' | 'CONFIRMED' | 'REJECTED'>().default('PENDING').notNull(),
+  adminNote: text('admin_note'),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+});
+
 export const debtPayments = pgTable('debt_payments', {
   id: text('id').primaryKey(),
   customerId: text('customer_id').notNull().references(() => customers.id, { onDelete: 'cascade' }),

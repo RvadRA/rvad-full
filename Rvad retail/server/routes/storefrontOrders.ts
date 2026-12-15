@@ -515,7 +515,7 @@ router.patch('/admin/stock-requests/:id', requireAuth([UserRole.OWNER, UserRole.
       const customer = await db.select({ telegramChatId: customers.telegramChatId }).from(customers).where(eq(customers.id, result.request.customerId));
       const chatId = customer[0]?.telegramChatId;
       if (chatId) void sendTelegramMessage(clientBotToken, Number(chatId),
-        `✅ <b>Ваш заказ оформлен!</b>\n\nНомер заказа: <code>${result.saleId}</code>\nСумма: ${result.finalPrice} руб.\nЗаказ зарегистрирован в системе магазина.`);
+        `✅ <b>Заказ оформлен</b>\n\nНомер заказа: <code>${result.saleId}</code>\nСумма доступных товаров: ${result.finalPrice} руб.\n${result.unavailableItems.length ? '⚠️ <b>Некоторых товаров нет в наличии:</b>\n' + result.unavailableItems.map((item: any) => '• ' + item.productName + ' — ' + item.quantity + ' шт.').join('\n') + '\nЭти позиции не включены в продажу, не списаны со склада и не оплачиваются. Магазин свяжется с вами по ним.' : 'Все товары подтверждены и оформлены.'}`);
     }
     return res.json({ ...result.request, saleId: result.saleId, saleCreated: true, finalPrice: result.finalPrice, unavailableItems: result.unavailableItems });
   } catch (error: any) {
@@ -557,6 +557,7 @@ router.get('/', requireCustomerAuth, async (req: any, res) => {
         productName: item.productName,
         quantity: item.quantity,
         priceSell: item.priceSell,
+        available: item.available,
         priceBuy: 0,
         discountPercent: 0,
       })),

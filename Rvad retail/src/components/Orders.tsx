@@ -5,7 +5,7 @@ import {
   ChevronDown, ChevronUp, Coins, CreditCard, 
   User, RefreshCw, FileText, Truck, Store 
 } from 'lucide-react';
-import { useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 
 interface OrdersProps {
   sales: SaleTransaction[];

@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import type { FormEvent } from 'react';
 import { ShieldCheck, Loader2, AlertTriangle } from 'lucide-react';
 import { api } from '../utils/api';
-import { Employee } from '../types';
+import type { Employee } from '../types';
 
 type SetupResult = { token: string; employee: Employee };
 

@@ -31,7 +31,10 @@ export default function Orders({ sales, customers, products }: OrdersProps) {
     },
     refetchInterval: 15000,
   });
+  const [processingRequestId, setProcessingRequestId] = useState<string | null>(null);
   const updateStockRequest = async (id: string, status: 'CONFIRMED' | 'REJECTED') => {
+    if (processingRequestId) return;
+    setProcessingRequestId(id);
     const token = localStorage.getItem('jwt_token');
     const response = await fetch(`/api/storefront/orders/admin/stock-requests/${encodeURIComponent(id)}`, {
       method: 'PATCH',
@@ -41,9 +44,15 @@ export default function Orders({ sales, customers, products }: OrdersProps) {
     if (!response.ok) {
       const error = await response.json().catch(() => ({}));
       alert(error.error || 'Не удалось обновить заявку.');
+      setProcessingRequestId(null);
       return;
     }
+    const result = await response.json();
     queryClient.invalidateQueries({ queryKey: ['storefront-stock-requests'] });
+    queryClient.invalidateQueries({ queryKey: ['sales'] });
+    queryClient.invalidateQueries({ queryKey: ['products'] });
+    setProcessingRequestId(null);
+    if (status === 'CONFIRMED' && result.saleId) alert(`Заказ оформлен. Продажа №${result.saleId}. Выполнены корректировка остатков и списание заказанного количества.`);
   };
 
   // Helper to determine if transaction was made online via storefront
@@ -140,11 +149,11 @@ export default function Orders({ sales, customers, products }: OrdersProps) {
                 {request.comment && <p className="text-[10px] text-slate-400">Комментарий: {request.comment}</p>}
                 {request.status === 'PENDING' ? (
                   <div className="flex flex-wrap gap-2 pt-1">
-                    <button type="button" onClick={() => updateStockRequest(request.id, 'CONFIRMED')} className="px-3 py-2 rounded-lg bg-emerald-600 text-white text-[10px] font-bold">Наличие подтверждено</button>
+                    <button type="button" onClick={() => updateStockRequest(request.id, 'CONFIRMED')} disabled={processingRequestId === request.id} className="px-3 py-2 rounded-lg bg-emerald-600 text-white text-[10px] font-bold disabled:opacity-50">{processingRequestId === request.id ? 'Оформление…' : 'Подтвердить заказ и оформить продажу'}</button>
                     <button type="button" onClick={() => updateStockRequest(request.id, 'REJECTED')} className="px-3 py-2 rounded-lg bg-rose-600/20 text-rose-300 border border-rose-500/30 text-[10px] font-bold">Товара нет</button>
                   </div>
                 ) : (
-                  <p className="text-[10px] text-slate-400">{request.status === 'CONFIRMED' ? 'Наличие подтверждено. Следующий шаг — оформить продажу через POS после актуализации остатков.' : 'Заявка отклонена: товара нет в наличии.'}</p>
+                  <p className="text-[10px] text-slate-400">{request.status === 'CONFIRMED' ? 'Заказ оформлен как продажа. Выполнены корректировка остатков и списание заказанного количества.' : 'Заявка отклонена: товара нет в наличии.'}</p>
                 )}
               </div>
             ))}

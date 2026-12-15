@@ -7,6 +7,7 @@ export interface Product {
   description?: string;
   article?: string;
   unit?: string;
+  stock?: number;
   rating?: number;
   ratingCount?: number;
   isPromo?: boolean;

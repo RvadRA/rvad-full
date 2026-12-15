@@ -439,8 +439,7 @@ export default function App() {
             categoryId: matchedCat ? matchedCat.id : 'all',
             unit: p.unit,
             article: p.sku,
-            rating: 4.8,
-            ratingCount: 12,
+            stock: Number(p.stock ?? 0),
             isPromo: p.isPromo,
             promoLabel: p.promoLabel,
             originalPrice: p.originalPriceSell,
@@ -1012,6 +1011,18 @@ export default function App() {
 
   // Cart actions with crisp sounds
   const addToCart = (product: Product) => {
+    const currentQuantity = cart.find(item => item.id === product.id)?.quantity ?? 0;
+    const availableStock = product.stock ?? 0;
+    if (availableStock <= currentQuantity) {
+      addToast(
+        availableStock <= 0
+          ? 'Товар временно отсутствует на складе.'
+          : `Доступно только ${availableStock} шт.`,
+        'warning'
+      );
+      return;
+    }
+
     SoundEngine.playChime();
     setCart(prev => {
       const existing = prev.find(item => item.id === product.id);
@@ -1023,6 +1034,13 @@ export default function App() {
   };
 
   const updateQuantity = (id: string, delta: number) => {
+    const product = productsData.find(item => item.id === id);
+    const currentQuantity = cart.find(item => item.id === id)?.quantity ?? 0;
+    if (delta > 0 && currentQuantity >= (product?.stock ?? 0)) {
+      addToast('Достигнуто максимальное количество товара на складе.', 'warning');
+      return;
+    }
+
     SoundEngine.playTick();
     setCart(prev => prev.map(item => {
       if (item.id === id) {
@@ -1034,23 +1052,33 @@ export default function App() {
   };
 
   const handleRepeatOrder = (order: Order) => {
-    SoundEngine.playSuccess();
+    let skipped = 0;
     setCart(prev => {
-      let updated = [...prev];
+      const updated = [...prev];
       order.items.forEach(orderItem => {
         const prod = productsData.find(p => p.id === orderItem.id);
-        if (prod) {
-          const existing = updated.find(u => u.id === orderItem.id);
-          if (existing) {
-            existing.quantity += orderItem.quantity;
-          } else {
-            updated.push({ ...prod, quantity: orderItem.quantity });
-          }
+        if (!prod) {
+          skipped += 1;
+          return;
         }
+        const existing = updated.find(item => item.id === orderItem.id);
+        const currentQuantity = existing?.quantity ?? 0;
+        const available = Math.max(0, prod.stock ?? 0);
+        const quantityToAdd = Math.min(orderItem.quantity, Math.max(0, available - currentQuantity));
+        if (quantityToAdd <= 0) {
+          skipped += 1;
+          return;
+        }
+        if (existing) existing.quantity += quantityToAdd;
+        else updated.push({ ...prod, quantity: quantityToAdd });
+        if (quantityToAdd < orderItem.quantity) skipped += 1;
       });
       return updated;
     });
-    setQuickOrderNotice(`Товары из заказа ${order.id} добавлены в корзину!`);
+    SoundEngine.playSuccess();
+    setQuickOrderNotice(skipped
+      ? `Повтор заказа ${order.id}: часть товаров недоступна или ограничена остатком.`
+      : `Товары из заказа ${order.id} добавлены в корзину!`);
     setActiveTab('cart');
     setTimeout(() => setQuickOrderNotice(null), 4000);
   };
@@ -1065,6 +1093,14 @@ export default function App() {
     );
 
     if (matchedProd) {
+      const currentQuantity = cart.find(item => item.id === matchedProd.id)?.quantity ?? 0;
+      const available = Math.max(0, matchedProd.stock ?? 0);
+      if (!Number.isInteger(quickArticleQty) || quickArticleQty < 1 || quickArticleQty + currentQuantity > available) {
+        setQuickOrderNotice(available <= currentQuantity
+          ? 'Товар отсутствует на складе или уже достигнут лимит.'
+          : `Доступно для добавления: ${available - currentQuantity} шт.`);
+        return;
+      }
       SoundEngine.playSuccess();
       setCart(prev => {
         const existing = prev.find(item => item.id === matchedProd.id);
@@ -1216,7 +1252,7 @@ export default function App() {
 
       const timestamp = new Date().toLocaleTimeString('ru-RU');
       setSystemLogs(prev => [
-        `[${timestamp}] [ORDER] Заказ ${result.orderId} создан в базе Rvad retail. Сумма: ${Math.round(result.finalPrice / 100)} руб.`,
+        `[${timestamp}] [ORDER] Заказ ${result.orderId} создан в базе Rvad retail. Сумма: ${formatPrice(result.finalPrice)}`,
         `[${timestamp}] [STOCK] Списание товаров со склада выполнено автоматически.`,
         ...prev,
       ]);
@@ -1567,11 +1603,19 @@ export default function App() {
                 </button>
               </div>
               <div className="px-2 pb-2 flex flex-col flex-1">
-                <div className="flex items-center gap-1 mb-1">
-                  <Star className="w-3 h-3 text-yellow-500 fill-yellow-500" />
-                  <span className={`text-[10px] font-bold ${t.mutedTextClass}`}>{product.rating || 4.8}</span>
-                  <span className={`text-[10px] opacity-60 ${t.mutedTextClass}`}>({product.ratingCount || Math.floor(Math.random() * 50) + 10})</span>
-                </div>
+                {(product.rating !== undefined || (product.ratingCount ?? 0) > 0) && (
+                  <div className="flex items-center gap-1 mb-1">
+                    {product.rating !== undefined && (
+                      <>
+                        <Star className="w-3 h-3 text-yellow-500 fill-yellow-500" />
+                        <span className={`text-[10px] font-bold ${t.mutedTextClass}`}>{product.rating.toFixed(1)}</span>
+                      </>
+                    )}
+                    {(product.ratingCount ?? 0) > 0 && (
+                      <span className={`text-[10px] opacity-60 ${t.mutedTextClass}`}>({product.ratingCount} отзывов)</span>
+                    )}
+                  </div>
+                )}
                 <h3 className={`text-xs sm:text-sm font-semibold tracking-tight leading-snug mb-1 line-clamp-2 ${t.textClass}`}>
                   {product.name}
                 </h3>
@@ -1752,10 +1796,13 @@ export default function App() {
                         </div>
                       ) : (
                         <button 
+                          type="button"
                           onClick={() => addToCart(product)}
-                          className={`w-8 sm:w-9 h-8 sm:h-9 rounded-full flex items-center justify-center transition-all active:scale-90 hover:opacity-95 shrink-0 shadow-sm ${t.accentBgClass} ${t.accentTextClass}`}
+                          disabled={(product.stock ?? 0) <= 0}
+                          aria-label={(product.stock ?? 0) <= 0 ? 'Нет в наличии' : `Добавить ${product.name} в корзину`}
+                          className={`w-8 sm:w-9 h-8 sm:h-9 rounded-full flex items-center justify-center transition-all active:scale-90 hover:opacity-95 shrink-0 shadow-sm disabled:cursor-not-allowed disabled:opacity-40 ${t.accentBgClass} ${t.accentTextClass}`}
                         >
-                          <Plus className="w-4 sm:w-5 h-4 sm:h-5" />
+                          {(product.stock ?? 0) <= 0 ? <X className="w-4 sm:w-5 h-4 sm:h-5" /> : <Plus className="w-4 sm:w-5 h-4 sm:h-5" />}
                         </button>
                       )}
                     </div>
@@ -2663,8 +2710,21 @@ export default function App() {
     </div>
   );
 
-  if (!currentUser) {
-    return renderAuthGate();
+  // Guests can browse the catalog, save favorites, and build a cart.
+  // Authentication is required only for checkout and customer account pages.
+  if (!currentUser && ['checkout', 'history', 'profile', 'success'].includes(activeTab)) {
+    return (
+      <>
+        {renderAuthGate()}
+        <button
+          type="button"
+          onClick={() => setActiveTab('catalog')}
+          className="fixed bottom-6 left-1/2 -translate-x-1/2 z-20 rounded-full px-5 py-3 bg-white text-gray-800 shadow-lg border border-gray-200 text-sm font-bold"
+        >
+          Продолжить просмотр товаров
+        </button>
+      </>
+    );
   }
 
   return (
@@ -2707,11 +2767,19 @@ export default function App() {
                   )}
                 </div>
                 <div className="p-5 sm:p-6 space-y-4">
-                  <div className="flex items-center gap-2 mb-1">
-                    <Star className="w-4 h-4 text-yellow-500 fill-yellow-500" />
-                    <span className={`text-xs font-bold ${t.textClass}`}>{quickViewProduct.rating || 4.8} / 5</span>
-                    <span className={`text-xs opacity-60 ${t.mutedTextClass}`}>({quickViewProduct.ratingCount || Math.floor(Math.random() * 50) + 10} отзывов)</span>
-                  </div>
+                  {(quickViewProduct.rating !== undefined || (quickViewProduct.ratingCount ?? 0) > 0) && (
+                    <div className="flex items-center gap-2 mb-1">
+                      {quickViewProduct.rating !== undefined && (
+                        <>
+                          <Star className="w-4 h-4 text-yellow-500 fill-yellow-500" />
+                          <span className={`text-xs font-bold ${t.textClass}`}>{quickViewProduct.rating.toFixed(1)} / 5</span>
+                        </>
+                      )}
+                      {(quickViewProduct.ratingCount ?? 0) > 0 && (
+                        <span className={`text-xs opacity-60 ${t.mutedTextClass}`}>({quickViewProduct.ratingCount} отзывов)</span>
+                      )}
+                    </div>
+                  )}
                   <h2 className={`text-xl sm:text-2xl font-black tracking-tight leading-tight ${t.textClass}`}>
                     {quickViewProduct.name}
                   </h2>

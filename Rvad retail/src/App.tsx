@@ -709,14 +709,7 @@ function AppContent() {
       synced: isOnline
     };
 
-    if (isOnline) {
-      await api.sales.checkout({ ...newSale });
-      queryClient.invalidateQueries({ queryKey: ['sales'] });
-      queryClient.invalidateQueries({ queryKey: ['products'] });
-      queryClient.invalidateQueries({ queryKey: ['customers'] });
-      queryClient.invalidateQueries({ queryKey: ['auditLogs'] });
-      queryClient.invalidateQueries({ queryKey: ['correctionLogs'] });
-    } else {
+    const persistOfflineSale = async () => {
       const offlineSale = { ...newSale, synced: false };
       await createOfflineSyncTask('SALE_TRANSACTION', offlineSale, timestamp);
 
@@ -751,6 +744,24 @@ function AppContent() {
         `[ОФЛАЙН] Создан локальный чек #${saleId.split('-').pop()?.toUpperCase() || saleId.toUpperCase()}. Чек и очередь сохранены в IndexedDB.`
       ]);
       return offlineSale;
+    };
+
+    if (isOnline) {
+      try {
+        await api.sales.checkout({ ...newSale });
+        queryClient.invalidateQueries({ queryKey: ['sales'] });
+        queryClient.invalidateQueries({ queryKey: ['products'] });
+        queryClient.invalidateQueries({ queryKey: ['customers'] });
+        queryClient.invalidateQueries({ queryKey: ['auditLogs'] });
+        queryClient.invalidateQueries({ queryKey: ['correctionLogs'] });
+      } catch (error) {
+        // Reuse the same receipt ID: if the server committed before the response was lost,
+        // the sync endpoint recognizes the existing receipt and will not charge twice.
+        console.warn('Sale checkout deferred to offline sync:', error);
+        return await persistOfflineSale();
+      }
+    } else {
+      return await persistOfflineSale();
     }
     return newSale;
   };

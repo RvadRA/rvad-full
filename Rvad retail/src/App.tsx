@@ -1324,56 +1324,67 @@ function AppContent() {
     queryClient.invalidateQueries({ queryKey: ['correctionLogs'] });
   };
 
-  const handleTriggerSync = async () => {
+  const handleTriggerSync = async (includeConflicts = true) => {
     if (!isOnline) {
       alert('Ошибка: Не удается синхронизировать! Сначала включите Интернет-соединение.');
       return;
     }
-
-    if (syncQueue.length === 0) {
-      alert('Справка: Локальная очередь пуста.');
+    const tasksToSync = syncQueue.filter(task => includeConflicts || task.status !== 'CONFLICT');
+    if (tasksToSync.length === 0) {
+      if (syncQueue.length > 0) setSyncLogs(prev => [...prev, 'Есть конфликты, требующие ручной проверки. Автоматическая повторная отправка остановлена.']);
+      else alert('Справка: Локальная очередь пуста.');
       return;
     }
 
     setIsSyncing(true);
-    setSyncLogs(prev => [...prev, 'ИНИЦИАЛИЗАЦИЯ ИНТЕГРАЦИИ С ОБЛАКОМ...', `Найдено пакетов к отправке: ${syncQueue.length}`]);
-
+    setSyncLogs(prev => [...prev, 'ИНИЦИАЛИЗАЦИЯ ИНТЕГРАЦИИ С ОБЛАКОМ...', `Найдено пакетов к отправке: ${tasksToSync.length}`]);
     try {
-      const res = await api.sync.sessionSync(syncQueue);
-      if (res.ok) {
-        const results = Array.isArray(res.tasksResults) ? res.tasksResults : [];
-        const resultsById = new Map(results.map((item: any) => [item.taskId, item]));
-        const resolvedIds = new Set(results.filter((item: any) => item.status === 'RESOLVED').map((item: any) => item.taskId));
-        const unresolved = syncQueue.filter(task => !resolvedIds.has(task.id));
-        const persistedTasks = await getOfflineQueue();
-        const attemptsById = new Map(persistedTasks.map(task => [task.id, task.attempts]));
-        await Promise.all(Array.from(resolvedIds).map(id => removeOfflineTask(id)));
-        const updatedUnresolved = await Promise.all(unresolved.map(async task => {
-          const result: any = resultsById.get(task.id);
+      const res = await api.sync.sessionSync(tasksToSync);
+      if (!res.ok) throw new Error('Сервер не подтвердил запуск синхронизации.');
+      const results = Array.isArray(res.tasksResults) ? res.tasksResults : [];
+      const resultsById = new Map(results.map(item => [item.taskId, item]));
+      const resolvedIds = new Set(results.filter(item => item.status === 'RESOLVED').map(item => item.taskId));
+      const persistedTasks = await getOfflineQueue();
+      const attemptsById = new Map(persistedTasks.map(task => [task.id, task.attempts]));
+      await Promise.all(Array.from(resolvedIds).map(id => removeOfflineTask(id)));
+
+      const updatedUnresolved = await Promise.all(tasksToSync
+        .filter(task => !resolvedIds.has(task.id))
+        .map(async task => {
+          const result = resultsById.get(task.id);
           const status = result?.status === 'CONFLICT' ? 'CONFLICT' : 'PENDING';
+          const lastError = result?.error
+            ? String(result.error)
+            : result
+              ? undefined
+              : 'Сервер не вернул подтверждение для этой задачи.';
           await updateOfflineTask({
             ...task,
             createdAt: task.timestamp,
             status,
             attempts: (attemptsById.get(task.id) || 0) + 1,
-            ...(result?.error ? { lastError: String(result.error) } : {}),
+            ...(lastError ? { lastError } : {}),
           });
           return { ...task, status } as SyncTask;
         }));
-        setSyncQueue(updatedUnresolved);
-        setIsSyncing(false);
-        const failedCount = updatedUnresolved.length;
-        setSyncLogs(prev => [
-          ...prev,
-          `Синхронизация завершена: подтверждено сервером ${resolvedIds.size} задач.`,
-          ...(failedCount ? [`⚠️ Осталось задач без подтверждения: ${failedCount}. Они сохранены на устройстве и требуют повторной попытки или разрешения конфликта.`] : ['✅ Очередь синхронизации полностью обработана.'])
-        ]);
-        queryClient.invalidateQueries();
-      }
-    } catch (e: any) {
-      console.error('Offline sync failed:', e.message);
+
+      const unresolvedById = new Map(updatedUnresolved.map(task => [task.id, task]));
+      setSyncQueue(previous => previous
+        .filter(task => !resolvedIds.has(task.id))
+        .map(task => unresolvedById.get(task.id) || task));
+      const untouchedCount = syncQueue.filter(task => !tasksToSync.some(candidate => candidate.id === task.id)).length;
+      const failedCount = updatedUnresolved.length + untouchedCount;
+      setSyncLogs(prev => [
+        ...prev,
+        `Синхронизация завершена: подтверждено сервером ${resolvedIds.size} задач.`,
+        ...(failedCount ? [`⚠️ Осталось задач без подтверждения: ${failedCount}. Они сохранены на устройстве; конфликты не будут отправляться автоматически.`] : ['✅ Очередь синхронизации полностью обработана.'])
+      ]);
+      queryClient.invalidateQueries();
+    } catch (error: any) {
+      console.error('Offline sync failed:', error.message);
+      alert(`Синхронизация завершилась с ошибкой: ${error.message}`);
+    } finally {
       setIsSyncing(false);
-      alert(`Синхронизация завершилась с ошибкой: ${e.message}`);
     }
   };
 
@@ -1382,16 +1393,15 @@ function AppContent() {
       autoSyncAttemptedRef.current = false;
       return;
     }
-    if (syncQueue.length === 0) {
+    const hasPendingTasks = syncQueue.some(task => task.status !== 'CONFLICT');
+    if (!hasPendingTasks) {
       autoSyncAttemptedRef.current = false;
       return;
     }
     if (isSyncing || autoSyncAttemptedRef.current) return;
-
-    // Run once when connectivity returns or a pending queue is restored at startup.
-    // Conflicts stay visible for manual review instead of causing an endless retry loop.
+    // Only pending tasks are sent automatically. Conflicts require an explicit manual retry.
     autoSyncAttemptedRef.current = true;
-    void handleTriggerSync();
+    void handleTriggerSync(false);
   }, [isOnline, syncQueue.length, isSyncing]);
 
   const handleClearQueue = async () => {

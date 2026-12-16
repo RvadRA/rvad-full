@@ -69,56 +69,67 @@ router.post('/session/sync', requireAuth(), async (req, res) => {
           const resolveResult = await db.transaction(async (tx) => {
             if (task.type === 'SALE_TRANSACTION') {
               const sale = task.payload;
-              
-              // Conflict rule: if stock goes negative, raise conflict
+              if (!sale?.id || !Array.isArray(sale.items) || sale.items.length === 0) {
+                throw new Error('INVALID_SALE_TRANSACTION_PAYLOAD');
+              }
               for (const item of sale.items) {
+                if (!item?.productId || !Number.isSafeInteger(item.quantity) || item.quantity <= 0) {
+                  throw new Error('INVALID_SALE_ITEM_PAYLOAD');
+                }
                 const prod = await tx.select().from(products).where(eq(products.id, item.productId));
                 if (prod.length === 0 || prod[0].stock < item.quantity) {
                   throw new Error('CONFLICT_NEGATIVE_STOCK');
                 }
               }
 
-              // Apply sale transaction customer debt updates
+              // Insert the receipt first. The primary key is the operation-level
+              // idempotency key, even if a client accidentally retries with a new task ID.
+              const insertedSale = await tx.insert(saleTransactions).values({
+                ...sale,
+                timestamp: new Date(sale.timestamp),
+                synced: true,
+              }).onConflictDoNothing({ target: saleTransactions.id }).returning({ id: saleTransactions.id });
+
+              if (insertedSale.length === 0) {
+                await tx.update(syncTasks).set({ status: 'RESOLVED' }).where(eq(syncTasks.id, taskId));
+                return { taskId, status: 'RESOLVED', duplicate: true };
+              }
+
+              // Atomic increment prevents concurrent sales from overwriting each other's debt.
               if (sale.customerId && (sale.paymentMethod === 'DEBT' || sale.paidDebt > 0)) {
-                const cust = await tx.select().from(customers).where(eq(customers.id, sale.customerId));
-                if (cust.length > 0) {
-                  const addDebt = sale.paymentMethod === 'DEBT' ? sale.finalPrice : sale.paidDebt;
+                const addDebt = sale.paymentMethod === 'DEBT' ? sale.finalPrice : sale.paidDebt;
+                if (Number.isFinite(addDebt) && addDebt > 0) {
                   await tx.update(customers)
-                    .set({ debt: cust[0].debt + addDebt })
+                    .set({ debt: sql`${customers.debt} + ${addDebt}` })
                     .where(eq(customers.id, sale.customerId));
                 }
               }
 
-              // Update products stock & write logs
-              for (const item of sale.items) {
+              // Update stock and write deterministic logs. A duplicate receipt cannot
+              // repeat these side effects because the insert above is the gate.
+              for (let index = 0; index < sale.items.length; index += 1) {
+                const item = sale.items[index];
                 const prod = (await tx.select().from(products).where(eq(products.id, item.productId)))[0];
+                const newStock = Math.max(0, prod.stock - item.quantity);
                 await tx.update(products)
-                  .set({ stock: Math.max(0, prod.stock - item.quantity) })
+                  .set({ stock: newStock })
                   .where(eq(products.id, item.productId));
 
                 await tx.insert(stockCorrectionLogs).values({
-                  id: `corr-${Math.floor(10000 + Math.random() * 90000)}`,
+                  id: `offline-sale-${sale.id}-${index}`,
                   productId: item.productId,
                   productName: prod.name,
                   oldStock: prod.stock,
-                  newStock: Math.max(0, prod.stock - item.quantity),
+                  newStock,
                   type: 'SALE',
+                  timestamp: new Date(sale.timestamp),
                   notes: `Синхронизация офлайн-чека #${sale.id.split('-').pop()?.toUpperCase() || sale.id.toUpperCase()}`,
                   cashierName: sale.cashierName || 'Offline Cashier',
                 });
               }
 
-              // Insert transaction record
-              await tx.insert(saleTransactions).values({
-                ...sale,
-                timestamp: new Date(sale.timestamp),
-                synced: true,
-              });
-
-              // Mark task resolved
               await tx.update(syncTasks).set({ status: 'RESOLVED' }).where(eq(syncTasks.id, taskId));
-              return { taskId, status: 'RESOLVED' };
-
+              return { taskId, status: 'RESOLVED', duplicate: false };
             } else if (task.type === 'DEBT_PAYMENT') {
               const payment = task.payload;
               if (!payment?.id || !payment.customerId || !Number.isSafeInteger(payment.amount) || payment.amount <= 0) {
@@ -174,7 +185,7 @@ router.post('/session/sync', requireAuth(), async (req, res) => {
                 await tx.update(products).set({ stock: corr.newStock }).where(eq(products.id, corr.productId));
                 await tx.insert(stockCorrectionLogs).values({ ...corr, timestamp: new Date(corr.timestamp) });
                 if (receipt.debtIncrease > 0) {
-                  await tx.update(suppliers).set({ debt: supplier[0].debt + receipt.debtIncrease }).where(eq(suppliers.id, receipt.supplierId));
+                  await tx.update(suppliers).set({ debt: sql`${suppliers.debt} + ${receipt.debtIncrease}` }).where(eq(suppliers.id, receipt.supplierId));
                 }
               }
               if (receipt.expense?.id) {

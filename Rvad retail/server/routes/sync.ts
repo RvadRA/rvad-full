@@ -76,14 +76,10 @@ router.post('/session/sync', requireAuth(), async (req, res) => {
                 if (!item?.productId || !Number.isSafeInteger(item.quantity) || item.quantity <= 0) {
                   throw new Error('INVALID_SALE_ITEM_PAYLOAD');
                 }
-                const prod = await tx.select().from(products).where(eq(products.id, item.productId));
-                if (prod.length === 0 || prod[0].stock < item.quantity) {
-                  throw new Error('CONFLICT_NEGATIVE_STOCK');
-                }
               }
 
-              // Insert the receipt first. The primary key is the operation-level
-              // idempotency key, even if a client accidentally retries with a new task ID.
+              // The receipt ID is the operation-level idempotency key. Check it before
+              // stock validation so a retry of an already committed receipt always resolves.
               const insertedSale = await tx.insert(saleTransactions).values({
                 ...sale,
                 timestamp: new Date(sale.timestamp),
@@ -95,6 +91,33 @@ router.post('/session/sync', requireAuth(), async (req, res) => {
                 return { taskId, status: 'RESOLVED', duplicate: true };
               }
 
+              // Decrement stock atomically. Concurrent sales cannot both consume the
+              // same final units, and a failed decrement rolls the receipt insert back.
+              for (let index = 0; index < sale.items.length; index += 1) {
+                const item = sale.items[index];
+                const updatedProducts = await tx.update(products)
+                  .set({ stock: sql`${products.stock} - ${item.quantity}` })
+                  .where(sql`${products.id} = ${item.productId} AND ${products.stock} >= ${item.quantity}`)
+                  .returning({ stock: products.stock, name: products.name });
+                if (updatedProducts.length === 0) {
+                  throw new Error('CONFLICT_NEGATIVE_STOCK');
+                }
+                const updatedProduct = updatedProducts[0];
+                const oldStock = updatedProduct.stock + item.quantity;
+
+                await tx.insert(stockCorrectionLogs).values({
+                  id: `offline-sale-${sale.id}-${index}`,
+                  productId: item.productId,
+                  productName: updatedProduct.name,
+                  oldStock,
+                  newStock: updatedProduct.stock,
+                  type: 'SALE',
+                  timestamp: new Date(sale.timestamp),
+                  notes: `Синхронизация офлайн-чека #${sale.id.split('-').pop()?.toUpperCase() || sale.id.toUpperCase()}`,
+                  cashierName: sale.cashierName || 'Offline Cashier',
+                });
+              }
+
               // Atomic increment prevents concurrent sales from overwriting each other's debt.
               if (sale.customerId && (sale.paymentMethod === 'DEBT' || sale.paidDebt > 0)) {
                 const addDebt = sale.paymentMethod === 'DEBT' ? sale.finalPrice : sale.paidDebt;
@@ -103,29 +126,6 @@ router.post('/session/sync', requireAuth(), async (req, res) => {
                     .set({ debt: sql`${customers.debt} + ${addDebt}` })
                     .where(eq(customers.id, sale.customerId));
                 }
-              }
-
-              // Update stock and write deterministic logs. A duplicate receipt cannot
-              // repeat these side effects because the insert above is the gate.
-              for (let index = 0; index < sale.items.length; index += 1) {
-                const item = sale.items[index];
-                const prod = (await tx.select().from(products).where(eq(products.id, item.productId)))[0];
-                const newStock = Math.max(0, prod.stock - item.quantity);
-                await tx.update(products)
-                  .set({ stock: newStock })
-                  .where(eq(products.id, item.productId));
-
-                await tx.insert(stockCorrectionLogs).values({
-                  id: `offline-sale-${sale.id}-${index}`,
-                  productId: item.productId,
-                  productName: prod.name,
-                  oldStock: prod.stock,
-                  newStock,
-                  type: 'SALE',
-                  timestamp: new Date(sale.timestamp),
-                  notes: `Синхронизация офлайн-чека #${sale.id.split('-').pop()?.toUpperCase() || sale.id.toUpperCase()}`,
-                  cashierName: sale.cashierName || 'Offline Cashier',
-                });
               }
 
               await tx.update(syncTasks).set({ status: 'RESOLVED' }).where(eq(syncTasks.id, taskId));

@@ -224,9 +224,62 @@ router.post('/session/sync', requireAuth(), async (req, res) => {
               await tx.update(syncTasks).set({ status: 'RESOLVED' }).where(eq(syncTasks.id, taskId));
               return { taskId, status: 'RESOLVED' };
 
+            } else if (task.type === 'CUSTOMER_CREATE') {
+              const cust = task.payload;
+              if (!cust?.id || !cust.name || !cust.phone) throw new Error('INVALID_CUSTOMER_PAYLOAD');
+              await tx.insert(customers).values({
+                id: cust.id, name: cust.name, phone: cust.phone,
+                telegramChatId: cust.telegramChatId ?? null,
+                debt: 0, debtLimit: cust.debtLimit ?? 50000,
+                discountPercent: cust.discountPercent ?? 0, notes: cust.notes ?? null,
+              }).onConflictDoNothing({ target: customers.id });
+              await tx.update(syncTasks).set({ status: 'RESOLVED' }).where(eq(syncTasks.id, taskId));
+              return { taskId, status: 'RESOLVED' };
+
             } else if (task.type === 'CUSTOMER_UPDATE') {
               const cust = task.payload;
-              await tx.update(customers).set(cust).where(eq(customers.id, cust.id));
+              if (!cust?.id) throw new Error('INVALID_CUSTOMER_UPDATE_PAYLOAD');
+              const updated = await tx.update(customers).set({
+                name: cust.name, phone: cust.phone,
+                telegramChatId: cust.telegramChatId ?? null,
+                debtLimit: cust.debtLimit, discountPercent: cust.discountPercent,
+                notes: cust.notes ?? null,
+              }).where(eq(customers.id, cust.id)).returning({ id: customers.id });
+              if (updated.length === 0) throw new Error('CUSTOMER_NOT_FOUND');
+              await tx.update(syncTasks).set({ status: 'RESOLVED' }).where(eq(syncTasks.id, taskId));
+              return { taskId, status: 'RESOLVED' };
+
+            } else if (task.type === 'CUSTOMER_DELETE') {
+              const id = task.payload?.id;
+              if (!id) throw new Error('INVALID_CUSTOMER_DELETE_PAYLOAD');
+              await tx.delete(customers).where(eq(customers.id, id));
+              await tx.update(syncTasks).set({ status: 'RESOLVED' }).where(eq(syncTasks.id, taskId));
+              return { taskId, status: 'RESOLVED' };
+
+            } else if (task.type === 'SUPPLIER_CREATE') {
+              const supplier = task.payload;
+              if (!supplier?.id || !supplier.name || !supplier.phone || !supplier.company) throw new Error('INVALID_SUPPLIER_PAYLOAD');
+              await tx.insert(suppliers).values({
+                id: supplier.id, name: supplier.name, phone: supplier.phone,
+                company: supplier.company, debt: 0,
+              }).onConflictDoNothing({ target: suppliers.id });
+              await tx.update(syncTasks).set({ status: 'RESOLVED' }).where(eq(syncTasks.id, taskId));
+              return { taskId, status: 'RESOLVED' };
+
+            } else if (task.type === 'SUPPLIER_UPDATE') {
+              const supplier = task.payload;
+              if (!supplier?.id) throw new Error('INVALID_SUPPLIER_UPDATE_PAYLOAD');
+              const updated = await tx.update(suppliers).set({
+                name: supplier.name, phone: supplier.phone, company: supplier.company,
+              }).where(eq(suppliers.id, supplier.id)).returning({ id: suppliers.id });
+              if (updated.length === 0) throw new Error('SUPPLIER_NOT_FOUND');
+              await tx.update(syncTasks).set({ status: 'RESOLVED' }).where(eq(syncTasks.id, taskId));
+              return { taskId, status: 'RESOLVED' };
+
+            } else if (task.type === 'SUPPLIER_DELETE') {
+              const id = task.payload?.id;
+              if (!id) throw new Error('INVALID_SUPPLIER_DELETE_PAYLOAD');
+              await tx.delete(suppliers).where(eq(suppliers.id, id));
               await tx.update(syncTasks).set({ status: 'RESOLVED' }).where(eq(syncTasks.id, taskId));
               return { taskId, status: 'RESOLVED' };
 

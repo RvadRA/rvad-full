@@ -456,7 +456,7 @@ function AppContent() {
           setEnteredPin(newPin);
 
           if (newPin.length === pinLength) {
-            api.auth.login(newPin, authenticatingEmployee.id).then((res) => {
+            api.auth.login(newPin, authenticatingEmployee.id).then(async (res) => {
               soundEngine.playAuthSuccess();
 
               // Keep the authenticated employee available after app/browser/device restart.
@@ -1624,7 +1624,7 @@ function AppContent() {
             setEnteredPin(newPin);
 
             if (newPin.length === pinLength) {
-              api.auth.login(newPin, authenticatingEmployee.id).then((res) => {
+              api.auth.login(newPin, authenticatingEmployee.id).then(async (res) => {
                 soundEngine.playAuthSuccess();
 
                 // Keep the authenticated employee available after app/browser/device restart.

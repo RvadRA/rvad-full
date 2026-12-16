@@ -768,12 +768,12 @@ function AppContent() {
       discountPercent: item.discountPercent
     }));
 
-    const totalBeforeDiscount = Math.round(cart.reduce((sum, item) => sum + ((item.customPrice ?? item.product.priceSell) * item.quantity), 0));
+    const totalBeforeDiscount = cart.reduce((sum, item) => sum + (Math.round(item.customPrice ?? item.product.priceSell) * item.quantity), 0);
     const client = customers.find(c => c.id === customerId);
     const clientDiscPercent = client ? client.discountPercent : 0;
 
     const totalDiscount = Math.round(cart.reduce((sum, item) => {
-      const currentPrice = item.customPrice ?? item.product.priceSell;
+      const currentPrice = Math.round(item.customPrice ?? item.product.priceSell);
       const itemDisc = (currentPrice * item.quantity) * (item.discountPercent / 100);
       const custBonus = ((currentPrice * item.quantity) - itemDisc) * (clientDiscPercent / 100);
       return sum + itemDisc + custBonus;

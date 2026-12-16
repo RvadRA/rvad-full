@@ -206,7 +206,11 @@ router.post('/session/sync', requireAuth(), async (req, res) => {
                 ...corr,
                 timestamp: new Date(corr.timestamp),
               }).onConflictDoNothing({ target: stockCorrectionLogs.id }).returning({ id: stockCorrectionLogs.id });
-              if (claimed.length > 0) {
+              if (claimed.length === 0) {
+                await tx.update(syncTasks).set({ status: 'RESOLVED' }).where(eq(syncTasks.id, taskId));
+                return { taskId, status: 'RESOLVED', duplicate: true };
+              }
+              {
                 const updated = await tx.update(products)
                   .set({ stock: sql`${products.stock} + ${quantity}` })
                   .where(eq(products.id, corr.productId))

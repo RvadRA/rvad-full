@@ -658,6 +658,59 @@ function AppContent() {
     return task;
   };
 
+  const createAndSyncOfflineTask = async (
+    type: SyncTask['type'],
+    payload: any,
+    timestamp = new Date().toISOString()
+  ) => {
+    // Mark syncing before adding to React state so the reconnect effect cannot race
+    // this immediate single-operation request.
+    setIsSyncing(true);
+    let task: SyncTask | undefined;
+    try {
+      task = await createOfflineSyncTask(type, payload, timestamp);
+      if (!isOnline) return false;
+
+      const response = await api.sync.sessionSync([task]);
+      const result = response.tasksResults?.find(item => item.taskId === task!.id);
+      if (result?.status === 'RESOLVED') {
+        await removeOfflineTask(task.id);
+        setSyncQueue(previous => previous.filter(item => item.id !== task!.id));
+        queryClient.invalidateQueries();
+        return true;
+      }
+
+      const status = result?.status === 'CONFLICT' ? 'CONFLICT' : 'PENDING';
+      const stored = await getOfflineQueue();
+      const previousAttempts = stored.find(item => item.id === task!.id)?.attempts || 0;
+      await updateOfflineTask({
+        ...task,
+        createdAt: task.timestamp,
+        status,
+        attempts: previousAttempts + 1,
+        lastError: result?.error || 'Сервер не подтвердил выполнение операции.',
+      });
+      setSyncQueue(previous => previous.map(item => item.id === task!.id ? { ...item, status } : item));
+      return false;
+    } catch (error: any) {
+      if (task) {
+        const stored = await getOfflineQueue().catch(() => []);
+        const previousAttempts = stored.find(item => item.id === task!.id)?.attempts || 0;
+        await updateOfflineTask({
+          ...task,
+          createdAt: task.timestamp,
+          status: 'PENDING',
+          attempts: previousAttempts + 1,
+          lastError: String(error?.message || error),
+        }).catch(storageError => console.error('Не удалось сохранить ошибку синхронизации:', storageError));
+      }
+      console.warn('Операция оставлена в локальной очереди:', error);
+      return false;
+    } finally {
+      setIsSyncing(false);
+    }
+  };
+
   const handleAddTransaction = async (
     cart: CartItem[],
     paymentMethod: 'CASH' | 'CARD' | 'DEBT' | 'SPLIT',

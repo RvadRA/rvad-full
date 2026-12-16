@@ -925,16 +925,18 @@ function AppContent() {
     type: 'INVENTORY_COUNT' | 'DAMAGE' | 'RESTOCK' | 'CORRECTION' | 'SALE',
     notes?: string
   ) => {
-    const product = products.find(p => p.id === productId);
-    if (!product) return;
+    const product = (queryClient.getQueryData<Product[]>(['products']) || products).find(p => p.id === productId);
+    if (!product || !Number.isSafeInteger(newStock) || newStock < 0) {
+      throw new Error('Проверьте товар и новое количество на складе.');
+    }
 
     const oldStock = product.stock;
-    const delta = newStock - oldStock;
+    if (newStock === oldStock) return;
+    const timestamp = new Date().toISOString();
 
     if (type === 'SALE' && newStock < oldStock) {
       const soldQty = oldStock - newStock;
       const saleId = `sale-rev-${typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`}`;
-      const timestamp = new Date().toISOString();
       const sale: SaleTransaction = {
         id: saleId,
         timestamp,
@@ -957,21 +959,14 @@ function AppContent() {
         paidDebt: 0,
         synced: false,
       };
-      if (isOnline) {
-        try {
-          await api.sales.checkout(sale);
-        } catch {
-          await createOfflineSyncTask('SALE_TRANSACTION', sale, timestamp);
-        }
-      } else {
-        await createOfflineSyncTask('SALE_TRANSACTION', sale, timestamp);
-      }
       const cachedSales = queryClient.getQueryData<SaleTransaction[]>(['sales']) || sales;
       const nextSales = [...cachedSales.filter(item => item.id !== sale.id), sale];
-      const nextProducts = products.map(item => item.id === productId ? { ...item, stock: newStock } : item);
+      const currentProducts = queryClient.getQueryData<Product[]>(['products']) || products;
+      const nextProducts = currentProducts.map(item => item.id === productId ? { ...item, stock: newStock } : item);
       await Promise.all([putOfflineRecord('sales', nextSales), putOfflineRecord('products', nextProducts)]);
       queryClient.setQueryData(['sales'], nextSales);
       queryClient.setQueryData(['products'], nextProducts);
+      await createAndSyncOfflineTask('SALE_TRANSACTION', sale, timestamp);
     } else {
       const correction: StockCorrectionLog = {
         id: `corr-${typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`}`,
@@ -980,26 +975,18 @@ function AppContent() {
         oldStock,
         newStock,
         type,
-        timestamp: new Date().toISOString(),
+        timestamp,
         notes,
         cashierName: currentName,
       };
-      if (isOnline) {
-        try {
-          await api.products.adjustStock(productId, delta, type, notes, currentName);
-        } catch {
-          await createOfflineSyncTask('STOCK_CORRECTION', correction, correction.timestamp);
-        }
-      } else {
-        await createOfflineSyncTask('STOCK_CORRECTION', correction, correction.timestamp);
-      }
-      const nextProducts = products.map(item => item.id === productId ? { ...item, stock: newStock } : item);
-      await putOfflineRecord('products', nextProducts);
-      queryClient.setQueryData(['products'], nextProducts);
+      const currentProducts = queryClient.getQueryData<Product[]>(['products']) || products;
+      const nextProducts = currentProducts.map(item => item.id === productId ? { ...item, stock: newStock } : item);
       const cachedLogs = queryClient.getQueryData<StockCorrectionLog[]>(['correctionLogs']) || correctionLogs;
       const nextLogs = [...cachedLogs.filter(item => item.id !== correction.id), correction];
-      await putOfflineRecord('correctionLogs', nextLogs);
+      await Promise.all([putOfflineRecord('products', nextProducts), putOfflineRecord('correctionLogs', nextLogs)]);
+      queryClient.setQueryData(['products'], nextProducts);
       queryClient.setQueryData(['correctionLogs'], nextLogs);
+      await createAndSyncOfflineTask('STOCK_CORRECTION', correction, timestamp);
     }
 
     queryClient.invalidateQueries({ queryKey: ['products'] });
@@ -1260,73 +1247,65 @@ function AppContent() {
   };
 
   const handleRestockFromSupplier = async (productId: string, quantity: number, priceBuy: number, supplierId: string, isCredit: boolean = true) => {
-    const product = products.find(item => item.id === productId);
-    const sup = suppliers.find(s => s.id === supplierId);
-    if (!product || !sup || !Number.isFinite(quantity) || quantity <= 0 || !Number.isFinite(priceBuy) || priceBuy < 0) {
+    const currentProducts = queryClient.getQueryData<Product[]>(['products']) || products;
+    const currentSuppliers = queryClient.getQueryData<Supplier[]>(['suppliers']) || suppliers;
+    const product = currentProducts.find(item => item.id === productId);
+    const supplier = currentSuppliers.find(item => item.id === supplierId);
+    if (!product || !supplier || !Number.isSafeInteger(quantity) || quantity <= 0 || !Number.isSafeInteger(priceBuy) || priceBuy < 0) {
       throw new Error('Проверьте товар, поставщика, количество и закупочную цену.');
     }
 
-    if (!isOnline) {
-      const timestamp = new Date().toISOString();
-      const correction: StockCorrectionLog = {
-        id: `corr-${typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`}`,
-        productId,
-        productName: product.name,
-        oldStock: product.stock,
-        newStock: product.stock + quantity,
-        type: 'RESTOCK',
-        timestamp,
-        notes: 'Закупка партии товара',
-        cashierName: 'Снабжение',
-      };
-      const expense: BusinessExpense | undefined = isCredit ? undefined : {
-        id: `exp-${typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`}`,
-        category: 'Закупка товара',
-        amount: Math.round(quantity * priceBuy),
-        date: timestamp.slice(0, 10),
-        timestamp,
-        notes: `Наличный приход товара у поставщика ${sup.company} (${sup.name})`,
-      };
-      await createOfflineSyncTask('GOODS_RECEIPT', {
-        correction,
-        supplierId,
-        debtIncrease: isCredit ? Math.round(quantity * priceBuy) : 0,
-        ...(expense ? { expense } : {}),
-      }, timestamp);
+    const timestamp = new Date().toISOString();
+    const total = Math.round(quantity * priceBuy);
+    const correction: StockCorrectionLog = {
+      id: `corr-${typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`}`,
+      productId,
+      productName: product.name,
+      oldStock: product.stock,
+      newStock: product.stock + quantity,
+      type: 'RESTOCK',
+      timestamp,
+      notes: 'Закупка партии товара',
+      cashierName: 'Снабжение',
+    };
+    const expense: BusinessExpense | undefined = isCredit ? undefined : {
+      id: `exp-${typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`}`,
+      category: 'Закупка товара',
+      amount: total,
+      date: timestamp.slice(0, 10),
+      timestamp,
+      notes: `Наличный приход товара у поставщика ${supplier.company} (${supplier.name})`,
+    };
+    const payload = {
+      correction,
+      supplierId,
+      debtIncrease: isCredit ? total : 0,
+      ...(expense ? { expense } : {}),
+    };
 
-      const nextProducts = products.map(item => item.id === productId ? { ...item, stock: correction.newStock } : item);
-      const nextSuppliers = suppliers.map(item => item.id === supplierId ? { ...item, debt: item.debt + (isCredit ? Math.round(quantity * priceBuy) : 0) } : item);
-      const cachedLogs = queryClient.getQueryData<StockCorrectionLog[]>(['correctionLogs']) || correctionLogs;
-      const nextLogs = [...cachedLogs.filter(item => item.id !== correction.id), correction];
-      await Promise.all([
-        putOfflineRecord('products', nextProducts),
-        putOfflineRecord('suppliers', nextSuppliers),
-        putOfflineRecord('correctionLogs', nextLogs),
-        ...(expense ? [putOfflineRecord('expenses', [...(queryClient.getQueryData<BusinessExpense[]>(['expenses']) || expenses), expense])] : []),
-      ]);
-      queryClient.setQueryData(['products'], nextProducts);
-      queryClient.setQueryData(['suppliers'], nextSuppliers);
-      queryClient.setQueryData(['correctionLogs'], nextLogs);
-      if (expense) queryClient.setQueryData(['expenses'], [...(queryClient.getQueryData<BusinessExpense[]>(['expenses']) || expenses), expense]);
-      setSyncLogs(prev => [...prev, '[ОФЛАЙН] Приход товара и расчёт с поставщиком сохранены локально.']);
-      return;
-    }
+    // Persist the composite receipt locally first. Stock, supplier balance and cash
+    // expense are then committed together by one server transaction.
+    const nextProducts = currentProducts.map(item => item.id === productId ? { ...item, stock: item.stock + quantity } : item);
+    const nextSuppliers = currentSuppliers.map(item => item.id === supplierId ? { ...item, debt: item.debt + (isCredit ? total : 0) } : item);
+    const cachedLogs = queryClient.getQueryData<StockCorrectionLog[]>(['correctionLogs']) || correctionLogs;
+    const nextLogs = [...cachedLogs.filter(item => item.id !== correction.id), correction];
+    const currentExpenses = queryClient.getQueryData<BusinessExpense[]>(['expenses']) || expenses;
+    const nextExpenses = expense ? [...currentExpenses.filter(item => item.id !== expense.id), expense] : currentExpenses;
+    await Promise.all([
+      putOfflineRecord('products', nextProducts),
+      putOfflineRecord('suppliers', nextSuppliers),
+      putOfflineRecord('correctionLogs', nextLogs),
+      ...(expense ? [putOfflineRecord('expenses', nextExpenses)] : []),
+    ]);
+    queryClient.setQueryData(['products'], nextProducts);
+    queryClient.setQueryData(['suppliers'], nextSuppliers);
+    queryClient.setQueryData(['correctionLogs'], nextLogs);
+    if (expense) queryClient.setQueryData(['expenses'], nextExpenses);
 
-    await api.products.adjustStock(productId, quantity, 'RESTOCK', 'Закупка партии товара', 'Снабжение');
-    if (sup) {
-      if (isCredit) {
-        // Atomic increment prevents lost updates when one invoice contains multiple products.
-        await api.suppliers.incrementDebt(supplierId, Math.round(quantity * priceBuy));
-      } else {
-        // Paid cash: create business expense instead of increasing debt!
-        await api.expenses.create({
-          category: 'Закупка товара',
-          amount: quantity * priceBuy,
-          date: new Date().toISOString().split('T')[0],
-          notes: `Наличный приход товара у поставщика ${sup.company} (${sup.name})`
-        });
-      }
-    }
+    await createAndSyncOfflineTask('GOODS_RECEIPT', payload, timestamp);
+    setSyncLogs(prev => [...prev, isOnline
+      ? '[ЗАКУПКА] Приход сохранён; серверная синхронизация подтверждена либо операция оставлена в очереди.'
+      : '[ОФЛАЙН] Приход товара и расчёт с поставщиком сохранены локально.']);
     queryClient.invalidateQueries({ queryKey: ['products'] });
     queryClient.invalidateQueries({ queryKey: ['suppliers'] });
     queryClient.invalidateQueries({ queryKey: ['expenses'] });

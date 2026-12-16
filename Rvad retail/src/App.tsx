@@ -2259,6 +2259,7 @@ function AppContent() {
               products={products}
               customers={customers}
               sales={sales}
+              isOnline={isOnline}
               cashierName={`${currentName} (${roleDisplay})`}
               onAddTransaction={handleAddTransaction}
             />

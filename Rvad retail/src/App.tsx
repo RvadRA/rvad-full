@@ -930,37 +930,104 @@ function AppContent() {
     queryClient.invalidateQueries({ queryKey: ['auditLogs'] });
   };
 
+  const makeLocalId = (prefix: string) => `${prefix}-${typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`}`;
+
   const handleAddCustomer = async (custData: Omit<Customer, 'id' | 'debt'>) => {
-    await api.customers.create({ ...custData, debt: 0 });
-    queryClient.invalidateQueries({ queryKey: ['customers'] });
+    const customer: Customer = { ...custData, id: makeLocalId('cust'), debt: 0 };
+    const next = [...(queryClient.getQueryData<Customer[]>(['customers']) || customers), customer];
+    await putOfflineRecord('customers', next);
+    queryClient.setQueryData(['customers'], next);
+    try {
+      if (!isOnline) throw new Error('OFFLINE');
+      await api.customers.create(customer);
+    } catch {
+      await createOfflineSyncTask('CUSTOMER_CREATE', customer);
+    }
     queryClient.invalidateQueries({ queryKey: ['auditLogs'] });
   };
 
   const handleUpdateCustomer = async (updatedCustomer: Customer) => {
-    await api.customers.update(updatedCustomer.id, updatedCustomer);
-    queryClient.invalidateQueries({ queryKey: ['customers'] });
+    // Debt is server-owned: profile edits must never overwrite a balance changed by another cashier.
+    const patch = {
+      id: updatedCustomer.id,
+      name: updatedCustomer.name,
+      phone: updatedCustomer.phone,
+      telegramChatId: updatedCustomer.telegramChatId,
+      debtLimit: updatedCustomer.debtLimit,
+      discountPercent: updatedCustomer.discountPercent,
+      notes: updatedCustomer.notes,
+    };
+    const current = queryClient.getQueryData<Customer[]>(['customers']) || customers;
+    const next = current.map(item => item.id === updatedCustomer.id ? { ...item, ...patch } : item);
+    await putOfflineRecord('customers', next);
+    queryClient.setQueryData(['customers'], next);
+    try {
+      if (!isOnline) throw new Error('OFFLINE');
+      await api.customers.update(updatedCustomer.id, patch);
+    } catch {
+      await createOfflineSyncTask('CUSTOMER_UPDATE', patch);
+    }
   };
 
   const handleDeleteCustomer = async (id: string) => {
-    await api.customers.delete(id);
-    queryClient.invalidateQueries({ queryKey: ['customers'] });
+    const current = queryClient.getQueryData<Customer[]>(['customers']) || customers;
+    const next = current.filter(item => item.id !== id);
+    await putOfflineRecord('customers', next);
+    queryClient.setQueryData(['customers'], next);
+    try {
+      if (!isOnline) throw new Error('OFFLINE');
+      await api.customers.delete(id);
+    } catch {
+      await createOfflineSyncTask('CUSTOMER_DELETE', { id });
+    }
     queryClient.invalidateQueries({ queryKey: ['auditLogs'] });
   };
 
   const handleAddSupplier = async (supData: Omit<Supplier, 'id' | 'debt'>) => {
-    await api.suppliers.create({ ...supData, debt: 0 });
-    queryClient.invalidateQueries({ queryKey: ['suppliers'] });
+    const supplier: Supplier = { ...supData, id: makeLocalId('sup'), debt: 0 };
+    const next = [...(queryClient.getQueryData<Supplier[]>(['suppliers']) || suppliers), supplier];
+    await putOfflineRecord('suppliers', next);
+    queryClient.setQueryData(['suppliers'], next);
+    try {
+      if (!isOnline) throw new Error('OFFLINE');
+      await api.suppliers.create(supplier);
+    } catch {
+      await createOfflineSyncTask('SUPPLIER_CREATE', supplier);
+    }
     queryClient.invalidateQueries({ queryKey: ['auditLogs'] });
   };
 
   const handleUpdateSupplier = async (updatedSupplier: Supplier) => {
-    await api.suppliers.update(updatedSupplier.id, updatedSupplier);
-    queryClient.invalidateQueries({ queryKey: ['suppliers'] });
+    // Supplier debt is changed only by atomic receipt/debt operations on the server.
+    const patch = {
+      id: updatedSupplier.id,
+      name: updatedSupplier.name,
+      phone: updatedSupplier.phone,
+      company: updatedSupplier.company,
+    };
+    const current = queryClient.getQueryData<Supplier[]>(['suppliers']) || suppliers;
+    const next = current.map(item => item.id === updatedSupplier.id ? { ...item, ...patch } : item);
+    await putOfflineRecord('suppliers', next);
+    queryClient.setQueryData(['suppliers'], next);
+    try {
+      if (!isOnline) throw new Error('OFFLINE');
+      await api.suppliers.update(updatedSupplier.id, patch);
+    } catch {
+      await createOfflineSyncTask('SUPPLIER_UPDATE', patch);
+    }
   };
 
   const handleDeleteSupplier = async (id: string) => {
-    await api.suppliers.delete(id);
-    queryClient.invalidateQueries({ queryKey: ['suppliers'] });
+    const current = queryClient.getQueryData<Supplier[]>(['suppliers']) || suppliers;
+    const next = current.filter(item => item.id !== id);
+    await putOfflineRecord('suppliers', next);
+    queryClient.setQueryData(['suppliers'], next);
+    try {
+      if (!isOnline) throw new Error('OFFLINE');
+      await api.suppliers.delete(id);
+    } catch {
+      await createOfflineSyncTask('SUPPLIER_DELETE', { id });
+    }
     queryClient.invalidateQueries({ queryKey: ['auditLogs'] });
   };
 

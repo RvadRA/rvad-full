@@ -830,7 +830,8 @@ function AppContent() {
         queryClient.invalidateQueries({ queryKey: ['customers'] });
         queryClient.invalidateQueries({ queryKey: ['auditLogs'] });
         queryClient.invalidateQueries({ queryKey: ['correctionLogs'] });
-      } catch (error) {
+      } catch (error: any) {
+        if (error?.status && error.status < 500) throw error;
         // Reuse the same receipt ID: if the server committed before the response was lost,
         // the sync endpoint recognizes the existing receipt and will not charge twice.
         console.warn('Sale checkout deferred to offline sync:', error);
@@ -878,7 +879,8 @@ function AppContent() {
         queryClient.invalidateQueries({ queryKey: ['debtPayments'] });
         queryClient.invalidateQueries({ queryKey: ['customers'] });
         queryClient.invalidateQueries({ queryKey: ['auditLogs'] });
-      } catch {
+      } catch (error: any) {
+        if (error?.status && error.status < 500) throw error;
         // Keep the original payment ID: the server may have committed before the connection failed.
         await persistOfflinePayment();
       }
@@ -911,7 +913,8 @@ function AppContent() {
         queryClient.invalidateQueries({ queryKey: ['products'] });
         queryClient.invalidateQueries({ queryKey: ['auditLogs'] });
         return product;
-      } catch (error) {
+      } catch (error: any) {
+        if (error?.status && error.status < 500) throw error;
         // Keep the user's completed form data durable even if the device reports online
         // while the API itself is unreachable. The server will validate it on retry.
         console.warn('Product create deferred to offline sync:', error);
@@ -936,7 +939,8 @@ function AppContent() {
         queryClient.invalidateQueries({ queryKey: ['products'] });
         queryClient.invalidateQueries({ queryKey: ['auditLogs'] });
         return;
-      } catch (error) {
+      } catch (error: any) {
+        if (error?.status && error.status < 500) throw error;
         // A connected network does not guarantee API reachability; retain the edit locally.
         console.warn('Product update deferred to offline sync:', error);
       }
@@ -1030,7 +1034,8 @@ function AppContent() {
     try {
       if (!isOnline) throw new Error('OFFLINE');
       await api.customers.create(customer);
-    } catch {
+    } catch (error: any) {
+      if (error?.status && error.status < 500) throw error;
       await createOfflineSyncTask('CUSTOMER_CREATE', customer);
     }
     queryClient.invalidateQueries({ queryKey: ['auditLogs'] });
@@ -1054,7 +1059,8 @@ function AppContent() {
     try {
       if (!isOnline) throw new Error('OFFLINE');
       await api.customers.update(updatedCustomer.id, patch);
-    } catch {
+    } catch (error: any) {
+      if (error?.status && error.status < 500) throw error;
       await createOfflineSyncTask('CUSTOMER_UPDATE', patch);
     }
   };
@@ -1067,7 +1073,8 @@ function AppContent() {
     try {
       if (!isOnline) throw new Error('OFFLINE');
       await api.customers.delete(id);
-    } catch {
+    } catch (error: any) {
+      if (error?.status && error.status < 500) throw error;
       await createOfflineSyncTask('CUSTOMER_DELETE', { id });
     }
     queryClient.invalidateQueries({ queryKey: ['auditLogs'] });
@@ -1081,7 +1088,8 @@ function AppContent() {
     try {
       if (!isOnline) throw new Error('OFFLINE');
       await api.suppliers.create(supplier);
-    } catch {
+    } catch (error: any) {
+      if (error?.status && error.status < 500) throw error;
       await createOfflineSyncTask('SUPPLIER_CREATE', supplier);
     }
     queryClient.invalidateQueries({ queryKey: ['auditLogs'] });
@@ -1102,7 +1110,8 @@ function AppContent() {
     try {
       if (!isOnline) throw new Error('OFFLINE');
       await api.suppliers.update(updatedSupplier.id, patch);
-    } catch {
+    } catch (error: any) {
+      if (error?.status && error.status < 500) throw error;
       await createOfflineSyncTask('SUPPLIER_UPDATE', patch);
     }
   };
@@ -1115,7 +1124,8 @@ function AppContent() {
     try {
       if (!isOnline) throw new Error('OFFLINE');
       await api.suppliers.delete(id);
-    } catch {
+    } catch (error: any) {
+      if (error?.status && error.status < 500) throw error;
       await createOfflineSyncTask('SUPPLIER_DELETE', { id });
     }
     queryClient.invalidateQueries({ queryKey: ['auditLogs'] });
@@ -1160,7 +1170,8 @@ function AppContent() {
     try {
       if (!isOnline) throw new Error('OFFLINE');
       await api.categories.update(id, { name: trimmed, skuPrefix: finalPrefix });
-    } catch {
+    } catch (error: any) {
+      if (error?.status && error.status < 500) throw error;
       await createOfflineSyncTask('CATEGORY_UPDATE', patch);
     }
     queryClient.invalidateQueries({ queryKey: ['products'] });
@@ -1175,7 +1186,8 @@ function AppContent() {
     try {
       if (!isOnline) throw new Error('OFFLINE');
       await api.categories.delete(id);
-    } catch {
+    } catch (error: any) {
+      if (error?.status && error.status < 500) throw error;
       await createOfflineSyncTask('CATEGORY_DELETE', { id });
     }
     queryClient.invalidateQueries({ queryKey: ['products'] });
@@ -1207,7 +1219,8 @@ function AppContent() {
     if (isOnline) {
       try {
         await api.expenses.create(expense);
-      } catch (error) {
+      } catch (error: any) {
+        if (error?.status && error.status < 500) throw error;
         // Stable ID makes retry safe if the server committed but the response was lost.
         await createOfflineSyncTask('EXPENSE_CREATE', expense, timestamp);
         const cached = queryClient.getQueryData<BusinessExpense[]>(['expenses']) || expenses;
@@ -1245,7 +1258,8 @@ function AppContent() {
     } else {
       try {
         await api.expenses.update(id, { category, amount, date, notes });
-      } catch (error) {
+      } catch (error: any) {
+        if (error?.status && error.status < 500) throw error;
         // Keep the original ID so retrying the update cannot create a duplicate expense.
         await createOfflineSyncTask('EXPENSE_UPDATE', updatedExpense, new Date().toISOString());
         console.warn('Expense update deferred to offline sync:', error);
@@ -1264,7 +1278,8 @@ function AppContent() {
     } else {
       try {
         await api.expenses.delete(id);
-      } catch (error) {
+      } catch (error: any) {
+        if (error?.status && error.status < 500) throw error;
         await createOfflineSyncTask('EXPENSE_DELETE', { id }, new Date().toISOString());
         console.warn('Expense deletion deferred to offline sync:', error);
       }

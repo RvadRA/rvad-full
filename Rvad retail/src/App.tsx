@@ -143,6 +143,7 @@ function AppContent() {
     return () => { window.removeEventListener('online', goOnline); window.removeEventListener('offline', goOffline); };
   }, []);
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
+  const autoSyncAttemptedRef = useRef(false);
 
   // Telegram Toast State
   const [telegramToast, setTelegramToast] = useState<{ message: string, type: 'OFFLINE' | 'ONLINE' } | null>(null);
@@ -1052,6 +1053,23 @@ function AppContent() {
       alert(`Синхронизация завершилась с ошибкой: ${e.message}`);
     }
   };
+
+  useEffect(() => {
+    if (!isOnline) {
+      autoSyncAttemptedRef.current = false;
+      return;
+    }
+    if (syncQueue.length === 0) {
+      autoSyncAttemptedRef.current = false;
+      return;
+    }
+    if (isSyncing || autoSyncAttemptedRef.current) return;
+
+    // Run once when connectivity returns or a pending queue is restored at startup.
+    // Conflicts stay visible for manual review instead of causing an endless retry loop.
+    autoSyncAttemptedRef.current = true;
+    void handleTriggerSync();
+  }, [isOnline, syncQueue.length, isSyncing]);
 
   const handleClearQueue = async () => {
     if (window.confirm('Внимание! Вы хотите безвозвратно стереть офлайн-очередь?')) {

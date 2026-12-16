@@ -93,6 +93,7 @@ router.post('/session/sync', requireAuth(), async (req, res) => {
               const saleTotals = [sale?.totalPriceBuy, sale?.totalBeforeDiscount, sale?.totalDiscount, sale?.finalPrice, sale?.paidCash ?? 0, sale?.paidCard ?? 0, sale?.paidDebt ?? 0];
               if (!sale?.id || !Array.isArray(sale.items) || sale.items.length === 0 ||
                   !['CASH', 'CARD', 'DEBT', 'SPLIT'].includes(sale.paymentMethod) ||
+                  (sale.paymentMethod === 'DEBT' && !sale.customerId) ||
                   saleTotals.some(value => !Number.isSafeInteger(value) || value < 0)) {
                 throw new Error('INVALID_SALE_TRANSACTION_PAYLOAD');
               }

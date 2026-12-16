@@ -12,6 +12,13 @@ router.get('/', requireAuth(), async (req, res) => {
     const list = await db.select().from(debtPayments);
     return res.json(list);
   } catch (error: any) {
+    // Handle a concurrent retry after another request committed the same payment ID.
+    const committedPayment = id
+      ? await db.select().from(debtPayments).where(eq(debtPayments.id, id)).catch(() => [])
+      : [];
+    if (committedPayment.length > 0) {
+      return res.json(committedPayment[0]);
+    }
     return res.status(500).json({ error: error.message });
   }
 });
@@ -26,6 +33,12 @@ router.post('/', requireAuth([UserRole.OWNER, UserRole.ADMIN, UserRole.CASHIER])
   try {
     const paymentId = id || `pay-${Math.floor(10000 + Math.random() * 90000)}`;
     const paymentTimestamp = timestamp ? new Date(timestamp) : new Date();
+
+    // Idempotency: a retry with the same payment ID must not reduce customer debt twice.
+    const existingPayment = await db.select().from(debtPayments).where(eq(debtPayments.id, paymentId));
+    if (existingPayment.length > 0) {
+      return res.json(existingPayment[0]);
+    }
 
     const result = await db.transaction(async (tx) => {
       // 1. Get customer info

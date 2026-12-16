@@ -1983,6 +1983,11 @@ COMMIT;`;
                           onChange={async (e) => {
                             const file = e.target.files?.[0];
                             if (file) {
+                              if (!navigator.onLine) {
+                                alert('Фото не загружено: для отправки в Cloudinary нужен интернет. Остальные поля товара можно сохранить сейчас, а фото добавить позже.');
+                                e.target.value = '';
+                                return;
+                              }
                               try {
                                 setIsUploading(true);
                                 const res = await api.upload(file);
@@ -2348,6 +2353,11 @@ COMMIT;`;
                         onChange={async (e) => {
                           const file = e.target.files?.[0];
                           if (file) {
+                            if (!navigator.onLine) {
+                              alert('Фото не загружено: для отправки в Cloudinary нужен интернет. Изменения товара можно сохранить без фотографии, а фото добавить позже.');
+                              e.target.value = '';
+                              return;
+                            }
                             try {
                               setIsUploading(true);
                               const res = await api.upload(file);

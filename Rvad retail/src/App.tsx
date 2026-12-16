@@ -6,6 +6,7 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { QueryClient, QueryClientProvider, useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api, apiTokenManager } from './utils/api';
+import { getOfflineRecord, putOfflineRecord, enqueueOfflineTask, getOfflineQueue, updateOfflineTask, removeOfflineTask } from './utils/offlineStorage';
 import {
   UserRole,
   Product,
@@ -132,8 +133,17 @@ function AppContent() {
   }, [currentTheme]);
 
   // Connection State (Simulated network latency / toggling)
-  const [isOnline, setIsOnline] = useState<boolean>(true);
+  const [isOnline, setIsOnline] = useState<boolean>(() => typeof navigator === 'undefined' ? true : navigator.onLine);
+
+  useEffect(() => {
+    const goOnline = () => setIsOnline(true);
+    const goOffline = () => setIsOnline(false);
+    window.addEventListener('online', goOnline);
+    window.addEventListener('offline', goOffline);
+    return () => { window.removeEventListener('online', goOnline); window.removeEventListener('offline', goOffline); };
+  }, []);
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
+  const autoSyncAttemptedRef = useRef(false);
 
   // Telegram Toast State
   const [telegramToast, setTelegramToast] = useState<{ message: string, type: 'OFFLINE' | 'ONLINE' } | null>(null);
@@ -157,69 +167,211 @@ function AppContent() {
 
   // Local client-side offline queue and logs
   const [syncQueue, setSyncQueue] = useState<SyncTask[]>(() => {
-    const cached = localStorage.getItem('retail_sync_queue');
-    return cached ? JSON.parse(cached) : [];
+    try {
+      const cached = localStorage.getItem('retail_sync_queue');
+      return cached ? JSON.parse(cached) : [];
+    } catch (error) {
+      console.warn('Legacy localStorage queue is unavailable; IndexedDB remains the durable store.', error);
+      return [];
+    }
   });
 
   useEffect(() => {
-    localStorage.setItem('retail_sync_queue', JSON.stringify(syncQueue));
+    // IndexedDB is the durable queue. localStorage is retained as a best-effort legacy fallback only.
+    try {
+      localStorage.setItem('retail_sync_queue', JSON.stringify(syncQueue));
+    } catch (error) {
+      console.warn('Legacy localStorage queue could not be updated; IndexedDB remains authoritative.', error);
+    }
   }, [syncQueue]);
+
+  useEffect(() => {
+    getOfflineQueue().then(async tasks => {
+      const knownIds = new Set(tasks.map(task => task.id));
+      const legacyTasks = syncQueue.filter(task => !knownIds.has(task.id));
+      await Promise.all(legacyTasks.map(task => enqueueOfflineTask({
+        ...task,
+        createdAt: task.timestamp,
+        status: task.status === 'CONFLICT' ? 'CONFLICT' : 'PENDING',
+        attempts: 0,
+      })));
+      const merged = new Map(syncQueue.map(task => [task.id, task]));
+      tasks.forEach(task => {
+        merged.set(task.id, {
+          id: task.id,
+          type: task.type as SyncTask['type'],
+          payload: task.payload,
+          timestamp: task.createdAt,
+          status: task.status === 'CONFLICT' ? 'CONFLICT' : 'PENDING',
+          attempts: task.attempts,
+          lastError: task.lastError,
+        } as SyncTask);
+      });
+      setSyncQueue(Array.from(merged.values()));
+    }).catch(error => console.error('Не удалось восстановить очередь IndexedDB:', error));
+  // Restore/migrate once at startup; later updates are persisted by the operation handlers.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // React Query server-state definitions
   const { data: products = [] } = useQuery<Product[]>({
     queryKey: ['products'],
-    queryFn: () => api.products.list(),
+    queryFn: async () => {
+      try {
+        const fresh = await api.products.list();
+        await putOfflineRecord('products', fresh);
+        return fresh;
+      } catch (error) {
+        const cached = await getOfflineRecord<Product[]>('products');
+        if (cached) return cached;
+        throw error;
+      }
+    },
     enabled: !!currentUserId
   });
 
   const { data: categories = [] } = useQuery<Category[]>({
     queryKey: ['categories'],
-    queryFn: () => api.categories.list(),
+    queryFn: async () => {
+      try {
+        const fresh = await api.categories.list();
+        await putOfflineRecord('categories', fresh);
+        return fresh;
+      } catch (error) {
+        const cached = await getOfflineRecord<Category[]>('categories');
+        if (cached) return cached;
+        throw error;
+      }
+    },
     enabled: !!currentUserId
   });
 
   const { data: expenses = [] } = useQuery<BusinessExpense[]>({
     queryKey: ['expenses'],
-    queryFn: () => api.expenses.list(),
+    queryFn: async () => {
+      try {
+        const fresh = await api.expenses.list();
+        await putOfflineRecord('expenses', fresh);
+        return fresh;
+      } catch (error) {
+        const cached = await getOfflineRecord<BusinessExpense[]>('expenses');
+        if (cached) return cached;
+        throw error;
+      }
+    },
     enabled: !!currentUserId
   });
 
   const { data: customers = [] } = useQuery<Customer[]>({
     queryKey: ['customers'],
-    queryFn: () => api.customers.list(),
+    queryFn: async () => {
+      try {
+        const fresh = await api.customers.list();
+        await putOfflineRecord('customers', fresh);
+        return fresh;
+      } catch (error) {
+        const cached = await getOfflineRecord<Customer[]>('customers');
+        if (cached) return cached;
+        throw error;
+      }
+    },
     enabled: !!currentUserId,
     refetchInterval: 2000
   });
 
   const { data: suppliers = [] } = useQuery<Supplier[]>({
     queryKey: ['suppliers'],
-    queryFn: () => api.suppliers.list(),
+    queryFn: async () => {
+      try {
+        const fresh = await api.suppliers.list();
+        await putOfflineRecord('suppliers', fresh);
+        return fresh;
+      } catch (error) {
+        const cached = await getOfflineRecord<Supplier[]>('suppliers');
+        if (cached) return cached;
+        throw error;
+      }
+    },
     enabled: !!currentUserId
   });
 
   const { data: sales = [] } = useQuery<SaleTransaction[]>({
     queryKey: ['sales'],
-    queryFn: () => api.sales.list(),
+    queryFn: async () => {
+      try {
+        const fresh = await api.sales.list();
+        await putOfflineRecord('sales', fresh);
+        return fresh;
+      } catch (error) {
+        const cached = await getOfflineRecord<SaleTransaction[]>('sales');
+        if (cached) return cached;
+        throw error;
+      }
+    },
     enabled: !!currentUserId,
     refetchInterval: 2000
   });
 
   const { data: debtPayments = [] } = useQuery<DebtPayment[]>({
     queryKey: ['debtPayments'],
-    queryFn: () => api.debtPayments.list(),
+    queryFn: async () => {
+      try {
+        const fresh = await api.debtPayments.list();
+        await putOfflineRecord('debtPayments', fresh);
+        return fresh;
+      } catch (error) {
+        const cached = await getOfflineRecord<DebtPayment[]>('debtPayments');
+        if (cached) return cached;
+        throw error;
+      }
+    },
     enabled: !!currentUserId,
     refetchInterval: 2000
   });
 
   const { data: correctionLogs = [] } = useQuery<StockCorrectionLog[]>({
     queryKey: ['correctionLogs'],
-    queryFn: () => api.stockCorrections.list(),
+    queryFn: async () => {
+      try {
+        const fresh = await api.stockCorrections.list();
+        await putOfflineRecord('correctionLogs', fresh);
+        return fresh;
+      } catch (error) {
+        const cached = await getOfflineRecord<StockCorrectionLog[]>('correctionLogs');
+        if (cached) return cached;
+        throw error;
+      }
+    },
     enabled: !!currentUserId
   });
 
   const { data: employees = [] } = useQuery<Employee[]>({
     queryKey: ['employees'],
-    queryFn: () => api.employees.list(),
+    queryFn: async () => {
+      try {
+        const fresh = await api.employees.list();
+        const signedInEmployee = fresh.find(employee => employee.id === currentUserId);
+        if (signedInEmployee) {
+          localStorage.setItem('retail_current_employee', JSON.stringify(signedInEmployee));
+          await putOfflineRecord('retail_current_employee', signedInEmployee);
+        }
+        return fresh;
+      } catch (error) {
+        try {
+          const cachedSessionEmployee = await getOfflineRecord<Employee>('retail_current_employee');
+          if (cachedSessionEmployee) return [cachedSessionEmployee];
+        } catch (storageError) {
+          console.warn('Профиль сотрудника в IndexedDB недоступен:', storageError);
+        }
+        try {
+          const localEmployee = localStorage.getItem('retail_current_employee');
+          if (localEmployee) return [JSON.parse(localEmployee) as Employee];
+        } catch (storageError) {
+          console.warn('Локальный профиль сотрудника недоступен:', storageError);
+        }
+        throw error;
+      }
+    },
     enabled: !!currentUserId
   });
 
@@ -255,7 +407,8 @@ function AppContent() {
   // API unauthorized event handler redirecting to login screen
   useEffect(() => {
     const handleUnauthorized = () => {
-      setCurrentUserId(null);
+      // Keep the locally restored employee session when the server token expires.
+      // Offline work remains available; server-only actions wait for reconnection.
       setJwtToken(null);
     };
     window.addEventListener('api-unauthorized', handleUnauthorized);
@@ -315,12 +468,43 @@ function AppContent() {
           setEnteredPin(newPin);
 
           if (newPin.length === pinLength) {
-            api.auth.login(newPin, authenticatingEmployee.id).then((res) => {
+            api.auth.login(newPin, authenticatingEmployee.id).then(async (res) => {
               soundEngine.playAuthSuccess();
+
+              // Keep the authenticated employee available after app/browser/device restart.
+
+              try {
+
+                await putOfflineRecord('retail_current_employee', res.employee);
+
+                localStorage.setItem('retail_current_employee', JSON.stringify(res.employee));
+
+              } catch (storageError) {
+
+                // A storage failure must not turn a successful online login into a PIN error.
+
+                try {
+
+                  localStorage.setItem('retail_current_employee', JSON.stringify(res.employee));
+
+                } catch (fallbackError) {
+
+                  console.warn('Профиль сотрудника не удалось сохранить локально:', fallbackError);
+
+                }
+
+                console.warn('Не удалось сохранить профиль в IndexedDB:', storageError);
+
+              }
+
               setCurrentUserId(res.employee.id);
+
               setJwtToken(res.token);
+
               setAuthenticatingEmployee(null);
+
               setEnteredPin('');
+
               queryClient.invalidateQueries();
             }).catch(() => {
               soundEngine.playError();
@@ -350,6 +534,7 @@ function AppContent() {
 
   // Background AI Inventory Analysis
   useEffect(() => {
+    if (!isOnline) return;
     const lastForecast = localStorage.getItem('last_auto_ai_forecast');
     const today = new Date().toDateString();
 
@@ -359,15 +544,21 @@ function AppContent() {
       }, 5000);
       return () => clearTimeout(timer);
     }
-  }, [currentUserId]);
+  }, [currentUserId, isOnline]);
 
   const handleAutoAiForecast = async (today: string) => {
+    if (!isOnline) {
+      setSyncLogs(prev => [...prev, '[ONLINE ONLY] ИИ-прогноз доступен после восстановления интернета.']);
+      return;
+    }
     try {
       await api.ai.forecast(sales, products, undefined, true);
       localStorage.setItem('last_auto_ai_forecast', today);
       console.log('Daily AI Inventory Forecast completed automatically.');
-    } catch (e) {
-      console.error('Auto AI Forecast failed:', e);
+    } catch (error: any) {
+      console.error('Auto AI Forecast failed:', error);
+      setSyncLogs(prev => [...prev, `[ONLINE ONLY] ИИ-прогноз не выполнен: ${error.message || 'нет соединения с сервером'}.`]);
+      setTelegramToast({ message: 'ИИ-прогноз требует подключения к интернету и серверу.', type: 'OFFLINE' });
     }
   };
 
@@ -401,6 +592,11 @@ function AppContent() {
   }, [currentUserId, employees, activeTab]);
 
   const sendTelegramNotification = async (message: string) => {
+    if (!isOnline) {
+      setSyncLogs(prev => [...prev, '[ONLINE ONLY] Telegram-уведомление не отправлено: требуется интернет.']);
+      setTelegramToast({ message: 'Telegram-уведомления доступны только при подключении к интернету.', type: 'OFFLINE' });
+      return;
+    }
     try {
       const owners = employees.filter(e => e.role === UserRole.OWNER && e.telegramChatId);
       if (owners.length === 0) return;
@@ -410,8 +606,10 @@ function AppContent() {
       for (const chatId of uniqueChatIds) {
         await api.telegram.send(chatId, message, 'internal');
       }
-    } catch (e) {
-      console.error("Failed to send telegram notification:", e);
+    } catch (error: any) {
+      console.error("Failed to send telegram notification:", error);
+      setSyncLogs(prev => [...prev, `[ONLINE ONLY] Ошибка отправки Telegram: ${error.message || 'сервер недоступен'}.`]);
+      setTelegramToast({ message: 'Не удалось отправить Telegram-уведомление. Проверьте подключение.', type: 'OFFLINE' });
     }
   };
 
@@ -531,6 +729,81 @@ function AppContent() {
     });
   };
 
+  const createOfflineSyncTask = async (type: SyncTask['type'], payload: any, timestamp = new Date().toISOString()) => {
+    const randomId = typeof crypto !== 'undefined' && 'randomUUID' in crypto
+      ? crypto.randomUUID()
+      : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    const task: SyncTask = { id: `task-${randomId}`, type, payload, timestamp, status: 'PENDING' };
+    await enqueueOfflineTask({ ...task, createdAt: timestamp, status: 'PENDING', attempts: 0 });
+    setSyncQueue(prev => [...prev.filter(item => item.id !== task.id), task]);
+    return task;
+  };
+
+  const createAndSyncOfflineTask = async (
+    type: SyncTask['type'],
+    payload: any,
+    timestamp = new Date().toISOString()
+  ) => {
+    // Mark syncing before adding to React state so the reconnect effect cannot race
+    // this immediate single-operation request.
+    setIsSyncing(true);
+    let task: SyncTask | undefined;
+    try {
+      task = await createOfflineSyncTask(type, payload, timestamp);
+      if (!isOnline) return false;
+
+      // Preserve FIFO ordering: never send a newer operation ahead of older queued work.
+      const queuedTasks = await getOfflineQueue();
+      if (queuedTasks.some(item => item.id !== task!.id)) {
+        autoSyncAttemptedRef.current = false;
+        return false;
+      }
+
+      const response = await api.sync.sessionSync([task]);
+      const result = response.tasksResults?.find(item => item.taskId === task!.id);
+      if (result?.status === 'RESOLVED') {
+        await removeOfflineTask(task.id);
+        setSyncQueue(previous => previous.filter(item => item.id !== task!.id));
+        queryClient.invalidateQueries();
+        return true;
+      }
+
+      const status = result?.status === 'CONFLICT' ? 'CONFLICT' : 'PENDING';
+      const stored = await getOfflineQueue();
+      const previousAttempts = stored.find(item => item.id === task!.id)?.attempts || 0;
+      await updateOfflineTask({
+        ...task,
+        createdAt: task.timestamp,
+        status,
+        attempts: previousAttempts + 1,
+        lastError: result?.error || 'Сервер не подтвердил выполнение операции.',
+      });
+      setSyncQueue(previous => previous.map(item => item.id === task!.id ? {
+        ...item,
+        status,
+        attempts: previousAttempts + 1,
+        lastError: result?.error || 'Сервер не подтвердил выполнение операции.',
+      } : item));
+      return false;
+    } catch (error: any) {
+      if (task) {
+        const stored = await getOfflineQueue().catch(() => []);
+        const previousAttempts = stored.find(item => item.id === task!.id)?.attempts || 0;
+        await updateOfflineTask({
+          ...task,
+          createdAt: task.timestamp,
+          status: 'PENDING',
+          attempts: previousAttempts + 1,
+          lastError: String(error?.message || error),
+        }).catch(storageError => console.error('Не удалось сохранить ошибку синхронизации:', storageError));
+      }
+      console.warn('Операция оставлена в локальной очереди:', error);
+      return false;
+    } finally {
+      setIsSyncing(false);
+    }
+  };
+
   const handleAddTransaction = async (
     cart: CartItem[],
     paymentMethod: 'CASH' | 'CARD' | 'DEBT' | 'SPLIT',
@@ -539,7 +812,7 @@ function AppContent() {
     paidDebt: number,
     customerId?: string
   ) => {
-    const saleId = `sale-${Math.floor(10000 + Math.random() * 90000)}`;
+    const saleId = `sale-${typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`}`;
     const timestamp = new Date().toISOString();
 
     const itemsForSale = cart.map(item => ({
@@ -547,23 +820,23 @@ function AppContent() {
       productName: item.product.name,
       quantity: item.quantity,
       priceBuy: item.product.priceBuy,
-      priceSell: item.customPrice ?? item.product.priceSell,
+      priceSell: Math.round(item.customPrice ?? item.product.priceSell),
       discountPercent: item.discountPercent
     }));
 
-    const totalBeforeDiscount = cart.reduce((sum, item) => sum + ((item.customPrice ?? item.product.priceSell) * item.quantity), 0);
+    const totalBeforeDiscount = cart.reduce((sum, item) => sum + (Math.round(item.customPrice ?? item.product.priceSell) * item.quantity), 0);
     const client = customers.find(c => c.id === customerId);
     const clientDiscPercent = client ? client.discountPercent : 0;
 
-    const totalDiscount = cart.reduce((sum, item) => {
-      const currentPrice = item.customPrice ?? item.product.priceSell;
+    const totalDiscount = Math.round(cart.reduce((sum, item) => {
+      const currentPrice = Math.round(item.customPrice ?? item.product.priceSell);
       const itemDisc = (currentPrice * item.quantity) * (item.discountPercent / 100);
       const custBonus = ((currentPrice * item.quantity) - itemDisc) * (clientDiscPercent / 100);
       return sum + itemDisc + custBonus;
-    }, 0);
+    }, 0));
 
-    const finalPrice = Math.max(0, Math.round(totalBeforeDiscount - totalDiscount));
-    const totalPriceBuy = cart.reduce((sum, item) => sum + (item.product.priceBuy * item.quantity), 0);
+    const finalPrice = Math.max(0, totalBeforeDiscount - totalDiscount);
+    const totalPriceBuy = Math.round(cart.reduce((sum, item) => sum + (item.product.priceBuy * item.quantity), 0));
 
     const newSale: SaleTransaction = {
       id: saleId,
@@ -582,26 +855,60 @@ function AppContent() {
       synced: isOnline
     };
 
-    if (isOnline) {
-      await api.sales.checkout({ ...newSale });
-      queryClient.invalidateQueries({ queryKey: ['sales'] });
-      queryClient.invalidateQueries({ queryKey: ['products'] });
-      queryClient.invalidateQueries({ queryKey: ['customers'] });
-      queryClient.invalidateQueries({ queryKey: ['auditLogs'] });
-      queryClient.invalidateQueries({ queryKey: ['correctionLogs'] });
-    } else {
-      const newTask: SyncTask = {
-        id: `task-${Math.floor(1000 + Math.random() * 9000)}`,
-        type: 'SALE_TRANSACTION',
-        payload: { ...newSale, synced: false },
-        timestamp,
-        status: 'PENDING'
-      };
-      setSyncQueue(prev => [...prev, newTask]);
+    const persistOfflineSale = async () => {
+      const offlineSale = { ...newSale, synced: false };
+      await createOfflineSyncTask('SALE_TRANSACTION', offlineSale, timestamp);
+
+      const currentSales = queryClient.getQueryData<SaleTransaction[]>(['sales']) || sales;
+      const nextSales = [...currentSales.filter(item => item.id !== offlineSale.id), offlineSale];
+      await putOfflineRecord('sales', nextSales);
+      queryClient.setQueryData(['sales'], nextSales);
+
+      const currentProducts = queryClient.getQueryData<Product[]>(['products']) || products;
+      const nextProducts = currentProducts.map(product => {
+        const soldQuantity = itemsForSale.filter(item => item.productId === product.id)
+          .reduce((sum, item) => sum + item.quantity, 0);
+        return soldQuantity > 0
+          ? { ...product, stock: Math.max(0, product.stock - soldQuantity) }
+          : product;
+      });
+      await putOfflineRecord('products', nextProducts);
+      queryClient.setQueryData(['products'], nextProducts);
+
+      const debtIncrease = paymentMethod === 'DEBT' ? finalPrice : paidDebt;
+      if (customerId && debtIncrease > 0) {
+        const currentCustomers = queryClient.getQueryData<Customer[]>(['customers']) || customers;
+        const nextCustomers = currentCustomers.map(customer => customer.id === customerId
+          ? { ...customer, debt: customer.debt + debtIncrease }
+          : customer);
+        await putOfflineRecord('customers', nextCustomers);
+        queryClient.setQueryData(['customers'], nextCustomers);
+      }
+
       setSyncLogs(prev => [
         ...prev,
-        `[ОФЛАЙН] Создан локальный чек #${saleId.split('-').pop()?.toUpperCase() || saleId.toUpperCase()}. Пакет добавлен в буфер.`
+        `[ОФЛАЙН] Создан локальный чек #${saleId.split('-').pop()?.toUpperCase() || saleId.toUpperCase()}. Чек и очередь сохранены в IndexedDB.`
       ]);
+      return offlineSale;
+    };
+
+    if (isOnline) {
+      try {
+        await api.sales.checkout({ ...newSale });
+        queryClient.invalidateQueries({ queryKey: ['sales'] });
+        queryClient.invalidateQueries({ queryKey: ['products'] });
+        queryClient.invalidateQueries({ queryKey: ['customers'] });
+        queryClient.invalidateQueries({ queryKey: ['auditLogs'] });
+        queryClient.invalidateQueries({ queryKey: ['correctionLogs'] });
+      } catch (error: any) {
+        if (error?.status && error.status < 500) throw error;
+        // Reuse the same receipt ID: if the server committed before the response was lost,
+        // the sync endpoint recognizes the existing receipt and will not charge twice.
+        console.warn('Sale checkout deferred to offline sync:', error);
+        return await persistOfflineSale();
+      }
+    } else {
+      return await persistOfflineSale();
     }
     return newSale;
   };
@@ -611,7 +918,7 @@ function AppContent() {
     const customerName = customers.find(c => c.id === customerId)?.name || 'Неизвестный клиент';
 
     const newPayment: DebtPayment = {
-      id: `pay-${Math.floor(10000 + Math.random() * 90000)}`,
+      id: `pay-${typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`}`,
       customerId,
       customerName,
       amount,
@@ -620,31 +927,104 @@ function AppContent() {
       synced: isOnline
     };
 
+    const persistOfflinePayment = async () => {
+      const offlinePayment = { ...newPayment, synced: false };
+      await createOfflineSyncTask('DEBT_PAYMENT', offlinePayment, timestamp);
+      const currentPayments = queryClient.getQueryData<DebtPayment[]>(['debtPayments']) || debtPayments;
+      const nextPayments = [...currentPayments.filter(item => item.id !== offlinePayment.id), offlinePayment];
+      await putOfflineRecord('debtPayments', nextPayments);
+      queryClient.setQueryData(['debtPayments'], nextPayments);
+      const currentCustomers = queryClient.getQueryData<Customer[]>(['customers']) || customers;
+      const nextCustomers = currentCustomers.map(customer => customer.id === customerId
+        ? { ...customer, debt: Math.max(0, customer.debt - amount) }
+        : customer);
+      await putOfflineRecord('customers', nextCustomers);
+      queryClient.setQueryData(['customers'], nextCustomers);
+      setSyncLogs(prev => [...prev, `[ОФЛАЙН] Погашение долга клиента '${customerName}' на ${amount} сохранено локально и ожидает синхронизации.`]);
+    };
+
     if (isOnline) {
-      await api.debtPayments.create({ ...newPayment });
-      queryClient.invalidateQueries({ queryKey: ['debtPayments'] });
-      queryClient.invalidateQueries({ queryKey: ['customers'] });
-      queryClient.invalidateQueries({ queryKey: ['auditLogs'] });
+      try {
+        await api.debtPayments.create({ ...newPayment });
+        queryClient.invalidateQueries({ queryKey: ['debtPayments'] });
+        queryClient.invalidateQueries({ queryKey: ['customers'] });
+        queryClient.invalidateQueries({ queryKey: ['auditLogs'] });
+      } catch (error: any) {
+        if (error?.status && error.status < 500) throw error;
+        // Keep the original payment ID: the server may have committed before the connection failed.
+        await persistOfflinePayment();
+      }
     } else {
-      const newTask: SyncTask = {
-        id: `task-${Math.floor(1000 + Math.random() * 9000)}`,
-        type: 'DEBT_PAYMENT',
-        payload: newPayment,
-        timestamp,
-        status: 'PENDING'
-      };
-      setSyncQueue(prev => [...prev, newTask]);
-      setSyncLogs(prev => [
-        ...prev,
-        `[ОФЛАЙН] Внесено погашение долга от '${customerName}' на ${amount} руб. Добавлено в очередь.`
-      ]);
+      await persistOfflinePayment();
     }
   };
 
+  const createProductSyncTask = async (type: 'PRODUCT_CREATE' | 'PRODUCT_UPDATE', product: Product) => {
+    const task: SyncTask = {
+      id: typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `product-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+      type, payload: product, timestamp: new Date().toISOString(), status: 'PENDING'
+    };
+    await enqueueOfflineTask({ ...task, createdAt: task.timestamp, status: 'PENDING', attempts: 0 });
+    setSyncQueue(prev => [...prev.filter(item => item.id !== task.id), task]);
+  };
+
+  const handleAddProduct = async (productData: Omit<Product, 'id'> & { id?: string }) => {
+    const product: Product = {
+      ...productData,
+      id: productData.id || (typeof crypto !== 'undefined' && 'randomUUID' in crypto ? `prod-${crypto.randomUUID()}` : `prod-${Date.now()}-${Math.random().toString(36).slice(2)}`)
+    };
+    const current = queryClient.getQueryData<Product[]>(['products']) || products;
+    const next = [...current.filter(item => item.id !== product.id), product];
+    await putOfflineRecord('products', next);
+    queryClient.setQueryData(['products'], next);
+    if (isOnline) {
+      try {
+        await api.products.create(product);
+        queryClient.invalidateQueries({ queryKey: ['products'] });
+        queryClient.invalidateQueries({ queryKey: ['auditLogs'] });
+        return product;
+      } catch (error: any) {
+        if (error?.status && error.status < 500) {
+          await putOfflineRecord('products', current);
+          queryClient.setQueryData(['products'], current);
+          throw error;
+        }
+        // Keep the user's completed form data durable even if the device reports online
+        // while the API itself is unreachable. The server will validate it on retry.
+        console.warn('Product create deferred to offline sync:', error);
+      }
+    }
+    await createProductSyncTask('PRODUCT_CREATE', product);
+    setSyncLogs(prev => [...prev, `[ОФЛАЙН] Товар «${product.name}» сохранён на устройстве и ожидает синхронизации. Фото можно добавить после восстановления интернета.`]);
+    return product;
+  };
+
   const handleUpdateProduct = async (updatedProduct: Product) => {
-    await api.products.update(updatedProduct.id, updatedProduct);
-    queryClient.invalidateQueries({ queryKey: ['products'] });
-    queryClient.invalidateQueries({ queryKey: ['auditLogs'] });
+    const current = queryClient.getQueryData<Product[]>(['products']) || products;
+    const next = current.map(item => item.id === updatedProduct.id ? updatedProduct : item);
+    await putOfflineRecord('products', next);
+    queryClient.setQueryData(['products'], next);
+    if (isOnline) {
+      try {
+        // Stock is managed by sales/receipt/correction transactions. A cached product
+        // profile edit must never overwrite a newer server stock balance.
+        const { stock: _cachedStock, ...profileFields } = updatedProduct;
+        await api.products.update(updatedProduct.id, profileFields);
+        queryClient.invalidateQueries({ queryKey: ['products'] });
+        queryClient.invalidateQueries({ queryKey: ['auditLogs'] });
+        return;
+      } catch (error: any) {
+        if (error?.status && error.status < 500) {
+          await putOfflineRecord('products', current);
+          queryClient.setQueryData(['products'], current);
+          throw error;
+        }
+        // A connected network does not guarantee API reachability; retain the edit locally.
+        console.warn('Product update deferred to offline sync:', error);
+      }
+    }
+    await createProductSyncTask('PRODUCT_UPDATE', updatedProduct);
+    setSyncLogs(prev => [...prev, `[ОФЛАЙН] Изменения товара «${updatedProduct.name}» сохранены на устройстве и ожидают синхронизации.`]);
   };
 
   const handleCorrectStock = async (
@@ -653,17 +1033,21 @@ function AppContent() {
     type: 'INVENTORY_COUNT' | 'DAMAGE' | 'RESTOCK' | 'CORRECTION' | 'SALE',
     notes?: string
   ) => {
-    const product = products.find(p => p.id === productId);
-    if (!product) return;
+    const product = (queryClient.getQueryData<Product[]>(['products']) || products).find(p => p.id === productId);
+    if (!product || !Number.isSafeInteger(newStock) || newStock < 0) {
+      throw new Error('Проверьте товар и новое количество на складе.');
+    }
 
     const oldStock = product.stock;
-    const delta = newStock - oldStock;
+    if (newStock === oldStock) return;
+    const timestamp = new Date().toISOString();
 
     if (type === 'SALE' && newStock < oldStock) {
       const soldQty = oldStock - newStock;
-      const saleId = `sale-rev-${Math.floor(1000 + Math.random() * 9000)}`;
-      await api.sales.checkout({
+      const saleId = `sale-rev-${typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`}`;
+      const sale: SaleTransaction = {
         id: saleId,
+        timestamp,
         cashierName: `${roleDisplay} ${currentName} (Ревизия)`,
         items: [{
           productId: product.id,
@@ -680,10 +1064,37 @@ function AppContent() {
         paymentMethod: 'CASH',
         paidCash: product.priceSell * soldQty,
         paidCard: 0,
-        paidDebt: 0
-      });
+        paidDebt: 0,
+        synced: false,
+      };
+      const cachedSales = queryClient.getQueryData<SaleTransaction[]>(['sales']) || sales;
+      const nextSales = [...cachedSales.filter(item => item.id !== sale.id), sale];
+      const currentProducts = queryClient.getQueryData<Product[]>(['products']) || products;
+      const nextProducts = currentProducts.map(item => item.id === productId ? { ...item, stock: newStock } : item);
+      await Promise.all([putOfflineRecord('sales', nextSales), putOfflineRecord('products', nextProducts)]);
+      queryClient.setQueryData(['sales'], nextSales);
+      queryClient.setQueryData(['products'], nextProducts);
+      await createAndSyncOfflineTask('SALE_TRANSACTION', sale, timestamp);
     } else {
-      await api.products.adjustStock(productId, delta, type, notes, currentName);
+      const correction: StockCorrectionLog = {
+        id: `corr-${typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`}`,
+        productId: product.id,
+        productName: product.name,
+        oldStock,
+        newStock,
+        type,
+        timestamp,
+        notes,
+        cashierName: currentName,
+      };
+      const currentProducts = queryClient.getQueryData<Product[]>(['products']) || products;
+      const nextProducts = currentProducts.map(item => item.id === productId ? { ...item, stock: newStock } : item);
+      const cachedLogs = queryClient.getQueryData<StockCorrectionLog[]>(['correctionLogs']) || correctionLogs;
+      const nextLogs = [...cachedLogs.filter(item => item.id !== correction.id), correction];
+      await Promise.all([putOfflineRecord('products', nextProducts), putOfflineRecord('correctionLogs', nextLogs)]);
+      queryClient.setQueryData(['products'], nextProducts);
+      queryClient.setQueryData(['correctionLogs'], nextLogs);
+      await createAndSyncOfflineTask('STOCK_CORRECTION', correction, timestamp);
     }
 
     queryClient.invalidateQueries({ queryKey: ['products'] });
@@ -691,79 +1102,222 @@ function AppContent() {
     queryClient.invalidateQueries({ queryKey: ['auditLogs'] });
   };
 
+  const makeLocalId = (prefix: string) => `${prefix}-${typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`}`;
+
   const handleAddCustomer = async (custData: Omit<Customer, 'id' | 'debt'>) => {
-    await api.customers.create({ ...custData, debt: 0 });
-    queryClient.invalidateQueries({ queryKey: ['customers'] });
+    const { password, ...safeCustomerData } = custData;
+    const customer: Customer = { ...safeCustomerData, id: makeLocalId('cust'), debt: 0 };
+    const current = queryClient.getQueryData<Customer[]>(['customers']) || customers;
+    const next = [...current, customer];
+    await putOfflineRecord('customers', next);
+    queryClient.setQueryData(['customers'], next);
+    try {
+      if (!isOnline) throw new Error('OFFLINE');
+      await api.customers.create({ ...customer, ...(password ? { password } : {}) });
+    } catch (error: any) {
+      if (error?.status && error.status < 500) {
+        await putOfflineRecord('customers', current);
+        queryClient.setQueryData(['customers'], current);
+        throw error;
+      }
+      // Never persist a storefront password in IndexedDB/localStorage sync queues.
+      // If offline, the profile is created first and the password can be set online later.
+      await createOfflineSyncTask('CUSTOMER_CREATE', customer);
+      if (password) {
+        setTelegramToast({ message: 'Клиент сохранён без пароля. Пароль для онлайн-кабинета можно задать после восстановления интернета.', type: 'OFFLINE' });
+      }
+    }
     queryClient.invalidateQueries({ queryKey: ['auditLogs'] });
   };
 
   const handleUpdateCustomer = async (updatedCustomer: Customer) => {
-    await api.customers.update(updatedCustomer.id, updatedCustomer);
-    queryClient.invalidateQueries({ queryKey: ['customers'] });
+    // Debt is server-owned: profile edits must never overwrite a balance changed by another cashier.
+    const patch = {
+      id: updatedCustomer.id,
+      name: updatedCustomer.name,
+      phone: updatedCustomer.phone,
+      telegramChatId: updatedCustomer.telegramChatId,
+      debtLimit: updatedCustomer.debtLimit,
+      discountPercent: updatedCustomer.discountPercent,
+      notes: updatedCustomer.notes,
+    };
+    const password = updatedCustomer.password;
+    const current = queryClient.getQueryData<Customer[]>(['customers']) || customers;
+    const next = current.map(item => item.id === updatedCustomer.id ? { ...item, ...patch } : item);
+    await putOfflineRecord('customers', next);
+    queryClient.setQueryData(['customers'], next);
+    try {
+      if (!isOnline) throw new Error('OFFLINE');
+      await api.customers.update(updatedCustomer.id, { ...patch, ...(password ? { password } : {}) });
+    } catch (error: any) {
+      if (error?.status && error.status < 500) {
+        await putOfflineRecord('customers', current);
+        queryClient.setQueryData(['customers'], current);
+        throw error;
+      }
+      await createOfflineSyncTask('CUSTOMER_UPDATE', patch);
+      if (password) {
+        setTelegramToast({ message: 'Изменения профиля сохранены. Смена пароля требует подключения к интернету.', type: 'OFFLINE' });
+      }
+    }
   };
 
   const handleDeleteCustomer = async (id: string) => {
-    await api.customers.delete(id);
-    queryClient.invalidateQueries({ queryKey: ['customers'] });
+    const current = queryClient.getQueryData<Customer[]>(['customers']) || customers;
+    const next = current.filter(item => item.id !== id);
+    await putOfflineRecord('customers', next);
+    queryClient.setQueryData(['customers'], next);
+    try {
+      if (!isOnline) throw new Error('OFFLINE');
+      await api.customers.delete(id);
+    } catch (error: any) {
+      if (error?.status && error.status < 500) {
+        await putOfflineRecord('customers', current);
+        queryClient.setQueryData(['customers'], current);
+        throw error;
+      }
+      await createOfflineSyncTask('CUSTOMER_DELETE', { id });
+    }
     queryClient.invalidateQueries({ queryKey: ['auditLogs'] });
   };
 
   const handleAddSupplier = async (supData: Omit<Supplier, 'id' | 'debt'>) => {
-    await api.suppliers.create({ ...supData, debt: 0 });
-    queryClient.invalidateQueries({ queryKey: ['suppliers'] });
+    const supplier: Supplier = { ...supData, id: makeLocalId('sup'), debt: 0 };
+    const current = queryClient.getQueryData<Supplier[]>(['suppliers']) || suppliers;
+    const next = [...current, supplier];
+    await putOfflineRecord('suppliers', next);
+    queryClient.setQueryData(['suppliers'], next);
+    try {
+      if (!isOnline) throw new Error('OFFLINE');
+      await api.suppliers.create(supplier);
+    } catch (error: any) {
+      if (error?.status && error.status < 500) {
+        await putOfflineRecord('suppliers', current);
+        queryClient.setQueryData(['suppliers'], current);
+        throw error;
+      }
+      await createOfflineSyncTask('SUPPLIER_CREATE', supplier);
+    }
     queryClient.invalidateQueries({ queryKey: ['auditLogs'] });
   };
 
   const handleUpdateSupplier = async (updatedSupplier: Supplier) => {
-    await api.suppliers.update(updatedSupplier.id, updatedSupplier);
-    queryClient.invalidateQueries({ queryKey: ['suppliers'] });
+    // Supplier debt is changed only by atomic receipt/debt operations on the server.
+    const patch = {
+      id: updatedSupplier.id,
+      name: updatedSupplier.name,
+      phone: updatedSupplier.phone,
+      company: updatedSupplier.company,
+    };
+    const current = queryClient.getQueryData<Supplier[]>(['suppliers']) || suppliers;
+    const next = current.map(item => item.id === updatedSupplier.id ? { ...item, ...patch } : item);
+    await putOfflineRecord('suppliers', next);
+    queryClient.setQueryData(['suppliers'], next);
+    try {
+      if (!isOnline) throw new Error('OFFLINE');
+      await api.suppliers.update(updatedSupplier.id, patch);
+    } catch (error: any) {
+      if (error?.status && error.status < 500) {
+        await putOfflineRecord('suppliers', current);
+        queryClient.setQueryData(['suppliers'], current);
+        throw error;
+      }
+      await createOfflineSyncTask('SUPPLIER_UPDATE', patch);
+    }
   };
 
   const handleDeleteSupplier = async (id: string) => {
-    await api.suppliers.delete(id);
-    queryClient.invalidateQueries({ queryKey: ['suppliers'] });
+    const current = queryClient.getQueryData<Supplier[]>(['suppliers']) || suppliers;
+    const next = current.filter(item => item.id !== id);
+    await putOfflineRecord('suppliers', next);
+    queryClient.setQueryData(['suppliers'], next);
+    try {
+      if (!isOnline) throw new Error('OFFLINE');
+      await api.suppliers.delete(id);
+    } catch (error: any) {
+      if (error?.status && error.status < 500) {
+        await putOfflineRecord('suppliers', current);
+        queryClient.setQueryData(['suppliers'], current);
+        throw error;
+      }
+      await createOfflineSyncTask('SUPPLIER_DELETE', { id });
+    }
     queryClient.invalidateQueries({ queryKey: ['auditLogs'] });
   };
 
   const handleInteractivelyAddCategory = (name: string, skuPrefix?: string): Category | null => {
     const trimmed = name.trim();
     if (!trimmed) return null;
-    if (categories.some(c => c.name.toLowerCase() === trimmed.toLowerCase())) {
+    const current = queryClient.getQueryData<Category[]>(['categories']) || categories;
+    if (current.some(c => c.name.toLowerCase() === trimmed.toLowerCase())) {
       alert('Ошибка: Категория с таким наименованием уже присутствует в базе!');
       return null;
     }
     const prefix = (skuPrefix || trimmed.slice(0, 2)).toUpperCase().replace(/[^A-ZА-Я0-9]/g, '') || 'CAT';
-
-    const tempId = `cat-${Math.floor(1000 + Math.random() * 9000)}`;
-    const newCat: Category = { id: tempId, name: trimmed, skuPrefix: prefix };
-
-    api.categories.create({ name: trimmed, skuPrefix: prefix }).then(() => {
-      queryClient.invalidateQueries({ queryKey: ['categories'] });
+    const newCat: Category = { id: makeLocalId('cat'), name: trimmed, skuPrefix: prefix };
+    const next = [...current, newCat];
+    queryClient.setQueryData(['categories'], next);
+    void (async () => {
+      await putOfflineRecord('categories', next);
+      try {
+        if (!isOnline) throw new Error('OFFLINE');
+        await api.categories.create(newCat);
+      } catch (error: any) {
+        if (error?.status && error.status < 500) {
+          queryClient.setQueryData(['categories'], current);
+          await putOfflineRecord('categories', current);
+          alert(`Не удалось сохранить категорию: ${error.message}`);
+          return;
+        }
+        await createOfflineSyncTask('CATEGORY_CREATE', newCat);
+      }
       queryClient.invalidateQueries({ queryKey: ['auditLogs'] });
-    }).catch(err => {
-      console.error("Failed to add category asynchronously:", err);
-    });
-
+    })();
     return newCat;
   };
 
   const handleEditCategory = async (id: string, newName: string, newPrefix?: string) => {
-    const oldCat = categories.find(c => c.id === id);
+    const oldCat = (queryClient.getQueryData<Category[]>(['categories']) || categories).find(c => c.id === id);
     if (!oldCat) return;
     const trimmed = newName.trim();
     if (!trimmed) return;
-
     const finalPrefix = newPrefix ? newPrefix.trim().toUpperCase() : (oldCat.skuPrefix || trimmed.slice(0, 2).toUpperCase());
-    await api.categories.update(id, { name: trimmed, skuPrefix: finalPrefix });
-
-    queryClient.invalidateQueries({ queryKey: ['categories'] });
+    const patch = { id, name: trimmed, skuPrefix: finalPrefix };
+    const current = queryClient.getQueryData<Category[]>(['categories']) || categories;
+    const next = current.map(item => item.id === id ? { ...item, ...patch } : item);
+    await putOfflineRecord('categories', next);
+    queryClient.setQueryData(['categories'], next);
+    try {
+      if (!isOnline) throw new Error('OFFLINE');
+      await api.categories.update(id, { name: trimmed, skuPrefix: finalPrefix });
+    } catch (error: any) {
+      if (error?.status && error.status < 500) {
+        await putOfflineRecord('categories', current);
+        queryClient.setQueryData(['categories'], current);
+        throw error;
+      }
+      await createOfflineSyncTask('CATEGORY_UPDATE', patch);
+    }
     queryClient.invalidateQueries({ queryKey: ['products'] });
     queryClient.invalidateQueries({ queryKey: ['auditLogs'] });
   };
 
   const handleDeleteCategory = async (id: string) => {
-    await api.categories.delete(id);
-    queryClient.invalidateQueries({ queryKey: ['categories'] });
+    const current = queryClient.getQueryData<Category[]>(['categories']) || categories;
+    const next = current.filter(item => item.id !== id);
+    await putOfflineRecord('categories', next);
+    queryClient.setQueryData(['categories'], next);
+    try {
+      if (!isOnline) throw new Error('OFFLINE');
+      await api.categories.delete(id);
+    } catch (error: any) {
+      if (error?.status && error.status < 500) {
+        await putOfflineRecord('categories', current);
+        queryClient.setQueryData(['categories'], current);
+        throw error;
+      }
+      await createOfflineSyncTask('CATEGORY_DELETE', { id });
+    }
     queryClient.invalidateQueries({ queryKey: ['products'] });
     queryClient.invalidateQueries({ queryKey: ['auditLogs'] });
   };
@@ -780,8 +1334,41 @@ function AppContent() {
     date: string,
     notes?: string
   ) => {
-    await api.expenses.create({ category, amount, date, notes });
-    queryClient.invalidateQueries({ queryKey: ['expenses'] });
+    if (!Number.isSafeInteger(amount) || amount <= 0 || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+      throw new Error('Укажите корректную положительную сумму и дату расхода.');
+    }
+    const timestamp = new Date().toISOString();
+    const expense: BusinessExpense = {
+      id: `exp-${typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`}`,
+      category,
+      amount,
+      date,
+      notes,
+      timestamp,
+    };
+
+    if (isOnline) {
+      try {
+        await api.expenses.create(expense);
+      } catch (error: any) {
+        if (error?.status && error.status < 500) throw error;
+        // Stable ID makes retry safe if the server committed but the response was lost.
+        await createOfflineSyncTask('EXPENSE_CREATE', expense, timestamp);
+        const cached = queryClient.getQueryData<BusinessExpense[]>(['expenses']) || expenses;
+        const updated = [...cached.filter(item => item.id !== expense.id), expense];
+        await putOfflineRecord('expenses', updated);
+        queryClient.setQueryData(['expenses'], updated);
+        setSyncLogs(prev => [...prev, `[ОФЛАЙН] Расход «${category}» сохранён локально и ожидает синхронизации.`]);
+        return;
+      }
+    } else {
+      await createOfflineSyncTask('EXPENSE_CREATE', expense, timestamp);
+    }
+
+    const cached = queryClient.getQueryData<BusinessExpense[]>(['expenses']) || expenses;
+    const updated = [...cached.filter(item => item.id !== expense.id), expense];
+    await putOfflineRecord('expenses', updated);
+    queryClient.setQueryData(['expenses'], updated);
     queryClient.invalidateQueries({ queryKey: ['auditLogs'] });
   };
 
@@ -792,15 +1379,45 @@ function AppContent() {
     date: string,
     notes?: string
   ) => {
-    await api.expenses.delete(id);
-    await api.expenses.create({ category, amount, date, notes });
-    queryClient.invalidateQueries({ queryKey: ['expenses'] });
+    const cached = queryClient.getQueryData<BusinessExpense[]>(['expenses']) || expenses;
+    const existing = cached.find(item => item.id === id);
+    if (!existing) throw new Error('Расход не найден в локальном списке.');
+    if (!Number.isSafeInteger(amount) || amount <= 0 || !date) throw new Error('Укажите корректную сумму и дату.');
+    const updatedExpense: BusinessExpense = { ...existing, category, amount, date, notes };
+    if (!isOnline) {
+      await createOfflineSyncTask('EXPENSE_UPDATE', updatedExpense, new Date().toISOString());
+    } else {
+      try {
+        await api.expenses.update(id, { category, amount, date, notes });
+      } catch (error: any) {
+        if (error?.status && error.status < 500) throw error;
+        // Keep the original ID so retrying the update cannot create a duplicate expense.
+        await createOfflineSyncTask('EXPENSE_UPDATE', updatedExpense, new Date().toISOString());
+        console.warn('Expense update deferred to offline sync:', error);
+      }
+    }
+    const updated = cached.map(item => item.id === id ? updatedExpense : item);
+    await putOfflineRecord('expenses', updated);
+    queryClient.setQueryData(['expenses'], updated);
     queryClient.invalidateQueries({ queryKey: ['auditLogs'] });
   };
 
   const handleDeleteExpense = async (id: string) => {
-    await api.expenses.delete(id);
-    queryClient.invalidateQueries({ queryKey: ['expenses'] });
+    const cached = queryClient.getQueryData<BusinessExpense[]>(['expenses']) || expenses;
+    if (!isOnline) {
+      await createOfflineSyncTask('EXPENSE_DELETE', { id }, new Date().toISOString());
+    } else {
+      try {
+        await api.expenses.delete(id);
+      } catch (error: any) {
+        if (error?.status && error.status < 500) throw error;
+        await createOfflineSyncTask('EXPENSE_DELETE', { id }, new Date().toISOString());
+        console.warn('Expense deletion deferred to offline sync:', error);
+      }
+    }
+    const updated = cached.filter(item => item.id !== id);
+    await putOfflineRecord('expenses', updated);
+    queryClient.setQueryData(['expenses'], updated);
     queryClient.invalidateQueries({ queryKey: ['auditLogs'] });
   };
 
@@ -813,22 +1430,65 @@ function AppContent() {
   };
 
   const handleRestockFromSupplier = async (productId: string, quantity: number, priceBuy: number, supplierId: string, isCredit: boolean = true) => {
-    await api.products.adjustStock(productId, quantity, 'RESTOCK', 'Закупка партии товара', 'Снабжение');
-    const sup = suppliers.find(s => s.id === supplierId);
-    if (sup) {
-      if (isCredit) {
-        // Atomic increment prevents lost updates when one invoice contains multiple products.
-        await api.suppliers.incrementDebt(supplierId, Math.round(quantity * priceBuy));
-      } else {
-        // Paid cash: create business expense instead of increasing debt!
-        await api.expenses.create({
-          category: 'Закупка товара',
-          amount: quantity * priceBuy,
-          date: new Date().toISOString().split('T')[0],
-          notes: `Наличный приход товара у поставщика ${sup.company} (${sup.name})`
-        });
-      }
+    const currentProducts = queryClient.getQueryData<Product[]>(['products']) || products;
+    const currentSuppliers = queryClient.getQueryData<Supplier[]>(['suppliers']) || suppliers;
+    const product = currentProducts.find(item => item.id === productId);
+    const supplier = currentSuppliers.find(item => item.id === supplierId);
+    if (!product || !supplier || !Number.isSafeInteger(quantity) || quantity <= 0 || !Number.isSafeInteger(priceBuy) || priceBuy < 0) {
+      throw new Error('Проверьте товар, поставщика, количество и закупочную цену.');
     }
+
+    const timestamp = new Date().toISOString();
+    const total = Math.round(quantity * priceBuy);
+    const correction: StockCorrectionLog = {
+      id: `corr-${typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`}`,
+      productId,
+      productName: product.name,
+      oldStock: product.stock,
+      newStock: product.stock + quantity,
+      type: 'RESTOCK',
+      timestamp,
+      notes: 'Закупка партии товара',
+      cashierName: 'Снабжение',
+    };
+    const expense: BusinessExpense | undefined = isCredit ? undefined : {
+      id: `exp-${typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`}`,
+      category: 'Закупка товара',
+      amount: total,
+      date: timestamp.slice(0, 10),
+      timestamp,
+      notes: `Наличный приход товара у поставщика ${supplier.company} (${supplier.name})`,
+    };
+    const payload = {
+      correction,
+      supplierId,
+      debtIncrease: isCredit ? total : 0,
+      ...(expense ? { expense } : {}),
+    };
+
+    // Persist the composite receipt locally first. Stock, supplier balance and cash
+    // expense are then committed together by one server transaction.
+    const nextProducts = currentProducts.map(item => item.id === productId ? { ...item, stock: item.stock + quantity } : item);
+    const nextSuppliers = currentSuppliers.map(item => item.id === supplierId ? { ...item, debt: item.debt + (isCredit ? total : 0) } : item);
+    const cachedLogs = queryClient.getQueryData<StockCorrectionLog[]>(['correctionLogs']) || correctionLogs;
+    const nextLogs = [...cachedLogs.filter(item => item.id !== correction.id), correction];
+    const currentExpenses = queryClient.getQueryData<BusinessExpense[]>(['expenses']) || expenses;
+    const nextExpenses = expense ? [...currentExpenses.filter(item => item.id !== expense.id), expense] : currentExpenses;
+    await Promise.all([
+      putOfflineRecord('products', nextProducts),
+      putOfflineRecord('suppliers', nextSuppliers),
+      putOfflineRecord('correctionLogs', nextLogs),
+      ...(expense ? [putOfflineRecord('expenses', nextExpenses)] : []),
+    ]);
+    queryClient.setQueryData(['products'], nextProducts);
+    queryClient.setQueryData(['suppliers'], nextSuppliers);
+    queryClient.setQueryData(['correctionLogs'], nextLogs);
+    if (expense) queryClient.setQueryData(['expenses'], nextExpenses);
+
+    await createAndSyncOfflineTask('GOODS_RECEIPT', payload, timestamp);
+    setSyncLogs(prev => [...prev, isOnline
+      ? '[ЗАКУПКА] Приход сохранён; серверная синхронизация подтверждена либо операция оставлена в очереди.'
+      : '[ОФЛАЙН] Приход товара и расчёт с поставщиком сохранены локально.']);
     queryClient.invalidateQueries({ queryKey: ['products'] });
     queryClient.invalidateQueries({ queryKey: ['suppliers'] });
     queryClient.invalidateQueries({ queryKey: ['expenses'] });
@@ -836,43 +1496,96 @@ function AppContent() {
     queryClient.invalidateQueries({ queryKey: ['correctionLogs'] });
   };
 
-  const handleTriggerSync = async () => {
+  const handleTriggerSync = async (includeConflicts = true) => {
     if (!isOnline) {
       alert('Ошибка: Не удается синхронизировать! Сначала включите Интернет-соединение.');
       return;
     }
-
-    if (syncQueue.length === 0) {
-      alert('Справка: Локальная очередь пуста.');
+    const firstConflictIndex = syncQueue.findIndex(task => task.status === 'CONFLICT');
+    const tasksBeforeConflict = firstConflictIndex >= 0 ? syncQueue.slice(0, firstConflictIndex) : syncQueue;
+    const tasksToSync = includeConflicts
+      ? syncQueue
+      : tasksBeforeConflict.filter(task => task.status !== 'CONFLICT');
+    if (tasksToSync.length === 0) {
+      if (syncQueue.length > 0) setSyncLogs(prev => [...prev, 'Есть конфликты, требующие ручной проверки. Автоматическая повторная отправка остановлена.']);
+      else alert('Справка: Локальная очередь пуста.');
       return;
     }
 
     setIsSyncing(true);
-    setSyncLogs(prev => [...prev, 'ИНИЦИАЛИЗАЦИЯ ИНТЕГРАЦИИ С ОБЛАКОМ...', `Найдено пакетов к отправке: ${syncQueue.length}`]);
-
+    setSyncLogs(prev => [...prev, 'ИНИЦИАЛИЗАЦИЯ ИНТЕГРАЦИИ С ОБЛАКОМ...', `Найдено пакетов к отправке: ${tasksToSync.length}`]);
     try {
-      const res = await api.sync.sessionSync(syncQueue);
-      if (res.ok) {
-        setSyncQueue([]);
-        setIsSyncing(false);
-        setSyncLogs(prev => [
-          ...prev,
-          '✅ ВСЕ ЛОКАЛЬНЫЕ ДАННЫЕ УСПЕШНО СИНХРОНИЗИРОВАНЫ!',
-          'Складские остатки и начисления долгов скорректированы.'
-        ]);
-        queryClient.invalidateQueries();
-      }
-    } catch (e: any) {
-      console.error('Offline sync failed:', e.message);
+      const res = await api.sync.sessionSync(tasksToSync);
+      if (!res.ok) throw new Error('Сервер не подтвердил запуск синхронизации.');
+      const results = Array.isArray(res.tasksResults) ? res.tasksResults : [];
+      const resultsById = new Map(results.map(item => [item.taskId, item]));
+      const resolvedIds = new Set(results.filter(item => item.status === 'RESOLVED').map(item => item.taskId));
+      const persistedTasks = await getOfflineQueue();
+      const attemptsById = new Map(persistedTasks.map(task => [task.id, task.attempts]));
+      await Promise.all(Array.from(resolvedIds).map(id => removeOfflineTask(id)));
+
+      const updatedUnresolved = await Promise.all(tasksToSync
+        .filter(task => !resolvedIds.has(task.id))
+        .map(async task => {
+          const result = resultsById.get(task.id);
+          const status = result?.status === 'CONFLICT' ? 'CONFLICT' : 'PENDING';
+          const lastError = result?.error
+            ? String(result.error)
+            : result
+              ? undefined
+              : 'Сервер не вернул подтверждение для этой задачи.';
+          await updateOfflineTask({
+            ...task,
+            createdAt: task.timestamp,
+            status,
+            attempts: (attemptsById.get(task.id) || 0) + 1,
+            lastError,
+          });
+          return { ...task, status, attempts: (attemptsById.get(task.id) || 0) + 1, ...(lastError ? { lastError } : {}) } as SyncTask;
+        }));
+
+      const unresolvedById = new Map(updatedUnresolved.map(task => [task.id, task]));
+      setSyncQueue(previous => previous
+        .filter(task => !resolvedIds.has(task.id))
+        .map(task => unresolvedById.get(task.id) || task));
+      const untouchedCount = syncQueue.filter(task => !tasksToSync.some(candidate => candidate.id === task.id)).length;
+      const failedCount = updatedUnresolved.length + untouchedCount;
+      setSyncLogs(prev => [
+        ...prev,
+        `Синхронизация завершена: подтверждено сервером ${resolvedIds.size} задач.`,
+        ...(failedCount ? [`⚠️ Осталось задач без подтверждения: ${failedCount}. Они сохранены на устройстве; конфликты не будут отправляться автоматически.`] : ['✅ Очередь синхронизации полностью обработана.'])
+      ]);
+      queryClient.invalidateQueries();
+    } catch (error: any) {
+      console.error('Offline sync failed:', error.message);
+      alert(`Синхронизация завершилась с ошибкой: ${error.message}`);
+    } finally {
       setIsSyncing(false);
-      alert(`Синхронизация завершилась с ошибкой: ${e.message}`);
     }
   };
 
-  const handleClearQueue = () => {
+  useEffect(() => {
+    if (!isOnline) {
+      autoSyncAttemptedRef.current = false;
+      return;
+    }
+    const hasPendingTasks = syncQueue.some(task => task.status !== 'CONFLICT');
+    if (!hasPendingTasks) {
+      autoSyncAttemptedRef.current = false;
+      return;
+    }
+    if (isSyncing || autoSyncAttemptedRef.current) return;
+    // Only pending tasks are sent automatically. Conflicts require an explicit manual retry.
+    autoSyncAttemptedRef.current = true;
+    void handleTriggerSync(false);
+  }, [isOnline, syncQueue.length, isSyncing]);
+
+  const handleClearQueue = async () => {
     if (window.confirm('Внимание! Вы хотите безвозвратно стереть офлайн-очередь?')) {
+      const tasks = await getOfflineQueue();
+      await Promise.all(tasks.map(task => removeOfflineTask(task.id)));
       setSyncQueue([]);
-      setSyncLogs(prev => [...prev, '⚠️ Локальная очередь очищена.']);
+      setSyncLogs(prev => [...prev, '⚠️ Локальная очередь очищена на устройстве.']);
     }
   };
 
@@ -913,8 +1626,16 @@ function AppContent() {
       return (
         <OwnerSetup
           setupConfigured={ownerSetupStatus.setupConfigured}
-          onComplete={(result) => {
+          onComplete={async (result) => {
             apiTokenManager.setToken(result.token);
+            // The first owner setup is also an authenticated session and must
+            // survive an offline restart just like a regular employee login.
+            try {
+              localStorage.setItem('retail_current_employee', JSON.stringify(result.employee));
+              await putOfflineRecord('retail_current_employee', result.employee);
+            } catch (error) {
+              console.warn('Не удалось сохранить профиль владельца для офлайн-восстановления:', error);
+            }
             setJwtToken(result.token);
             setCurrentUserId(result.employee.id);
             queryClient.invalidateQueries();
@@ -939,12 +1660,43 @@ function AppContent() {
             setEnteredPin(newPin);
 
             if (newPin.length === pinLength) {
-              api.auth.login(newPin, authenticatingEmployee.id).then((res) => {
+              api.auth.login(newPin, authenticatingEmployee.id).then(async (res) => {
                 soundEngine.playAuthSuccess();
+
+                // Keep the authenticated employee available after app/browser/device restart.
+
+                try {
+
+                  await putOfflineRecord('retail_current_employee', res.employee);
+
+                  localStorage.setItem('retail_current_employee', JSON.stringify(res.employee));
+
+                } catch (storageError) {
+
+                  // A storage failure must not turn a successful online login into a PIN error.
+
+                  try {
+
+                    localStorage.setItem('retail_current_employee', JSON.stringify(res.employee));
+
+                  } catch (fallbackError) {
+
+                    console.warn('Профиль сотрудника не удалось сохранить локально:', fallbackError);
+
+                  }
+
+                  console.warn('Не удалось сохранить профиль в IndexedDB:', storageError);
+
+                }
+
                 setCurrentUserId(res.employee.id);
+
                 setJwtToken(res.token);
+
                 setAuthenticatingEmployee(null);
+
                 setEnteredPin('');
+
                 queryClient.invalidateQueries();
               }).catch(() => {
                 soundEngine.playError();
@@ -1672,6 +2424,7 @@ function AppContent() {
               products={products}
               customers={customers}
               sales={sales}
+              isOnline={isOnline}
               cashierName={`${currentName} (${roleDisplay})`}
               onAddTransaction={handleAddTransaction}
             />
@@ -1699,15 +2452,7 @@ function AppContent() {
               onEditCategory={handleEditCategory}
               onDeleteCategory={handleDeleteCategory}
               onDeleteProduct={handleDeleteProduct}
-              onAddProduct={async (p) => {
-                try {
-                  await api.products.create(p);
-                  queryClient.invalidateQueries({ queryKey: ['products'] });
-                  addAuditLog('Товар внесен', `Кладовщик внес в каталог новый товар '${p.name}' со штрихкодом ${p.barcode}.`);
-                } catch (err: any) {
-                  alert(`Ошибка при внесении товара: ${err.message}`);
-                }
-              }}
+              onAddProduct={handleAddProduct}
             />
           )}
 
@@ -1739,17 +2484,7 @@ function AppContent() {
                 // If supplier debt is incremented automatically
                 await handleRestockFromSupplier(productId, qty, price, supplierId, isCredit);
               }}
-              onAddProduct={async (p: any) => {
-                try {
-                  const created = await api.products.create(p);
-                  queryClient.invalidateQueries({ queryKey: ['products'] });
-                  addAuditLog('Товар внесен из накладной', `Кладовщик импортировал товар '${p.name}' со штрихкодом ${p.barcode}.`);
-                  return created;
-                } catch (err: any) {
-                  alert(`Ошибка при импорте товара: ${err.message}`);
-                  throw err;
-                }
-              }}
+              onAddProduct={handleAddProduct}
               categories={categories}
               onAddCategory={handleInteractivelyAddCategory}
               onUpdateProduct={handleUpdateProduct}
@@ -1807,7 +2542,6 @@ function AppContent() {
             />
           )}
 
-       
           {activeTab === 'deadstock' && (
             <DeadStock 
               products={products} 

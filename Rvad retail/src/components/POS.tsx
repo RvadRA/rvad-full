@@ -5,7 +5,7 @@
 
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { Product, CartItem, Customer, SaleTransaction } from '../types';
-import { Search, Camera, Plus, Minus, Trash2, CreditCard, Banknote, UserCheck, AlertCircle, Sparkles, Printer, QrCode, ClipboardList, Info, FileDown, Calendar, Clock, Receipt, Check, Package, Volume2, VolumeX, Megaphone, ChevronLeft, ChevronRight } from 'lucide-react';
+import { Search, Camera, Plus, Minus, Trash2, CreditCard, Banknote, UserCheck, AlertCircle, Sparkles, Printer, ClipboardList, Info, FileDown, Calendar, Clock, Receipt, Check, Package, Volume2, VolumeX, Megaphone, ChevronLeft, ChevronRight } from 'lucide-react';
 import BarcodeScanner from './BarcodeScanner';
 import html2canvas from 'html2canvas';
 import jsPDF from 'jspdf';
@@ -16,11 +16,12 @@ interface POSProps {
   products: Product[];
   customers: Customer[];
   sales: SaleTransaction[];
+  isOnline: boolean;
   onAddTransaction: (cart: CartItem[], paymentMethod: 'CASH' | 'CARD' | 'DEBT' | 'SPLIT', paidCash: number, paidCard: number, paidDebt: number, customerId?: string) => any;
   cashierName: string;
 }
 
-export default function POS({ products, customers, sales, onAddTransaction, cashierName }: POSProps) {
+export default function POS({ products, customers, sales, isOnline, onAddTransaction, cashierName }: POSProps) {
   const [isSoundActive, setIsSoundActive] = useState(() => soundEngine.isSoundEnabled());
   const [isVoiceActive, setIsVoiceActive] = useState(() => soundEngine.isVoiceEnabled());
   const [activeSubTab, setActiveSubTab] = useState<'new-sale' | 'history'>('new-sale');
@@ -307,8 +308,8 @@ export default function POS({ products, customers, sales, onAddTransaction, cash
         <div class="divider"></div>
 
         <div class="center" style="font-size: 9px; line-height: 1.5;">
-          ФП: 9942398402 | ФД: 10423<br>
-          ОФД ПРОВЕДЕНО СИСТЕМОЙ RETAILOS<br>
+          ЧЕК RETAILOS — НЕ ЯВЛЯЕТСЯ ФИСКАЛЬНЫМ ДОКУМЕНТОМ<br>
+          ${sale.synced === false ? 'ЛОКАЛЬНЫЙ ЧЕК: ОЖИДАЕТ СИНХРОНИЗАЦИИ' : 'Продажа сохранена в RetailOS'}<br>
           *** СПАСИБО ЗА ПОКУПКУ! ***
         </div>
       </body>
@@ -743,19 +744,19 @@ export default function POS({ products, customers, sales, onAddTransaction, cash
   );
 
   // Cart math
-  const totalBeforeDiscount = cart.reduce((sum, item) => sum + ((item.customPrice ?? item.product.priceSell) * item.quantity), 0);
+  const totalBeforeDiscount = cart.reduce((sum, item) => sum + (Math.round(item.customPrice ?? item.product.priceSell) * item.quantity), 0);
 
   // Apply both client personal discount level (if set) and any temporary item level discounts
   const clientDiscountPercent = selectedCustomer ? selectedCustomer.discountPercent : 0;
 
-  const totalDiscount = cart.reduce((sum, item) => {
-    const currentPrice = item.customPrice ?? item.product.priceSell;
+  const totalDiscount = Math.round(cart.reduce((sum, item) => {
+    const currentPrice = Math.round(item.customPrice ?? item.product.priceSell);
     const itemDiscount = (currentPrice * item.quantity) * (item.discountPercent / 100);
     const customerBonusDiscount = ((currentPrice * item.quantity) - itemDiscount) * (clientDiscountPercent / 100);
     return sum + itemDiscount + customerBonusDiscount;
-  }, 0);
+  }, 0));
 
-  const finalPrice = Math.max(0, Math.round(totalBeforeDiscount - totalDiscount));
+  const finalPrice = Math.max(0, totalBeforeDiscount - totalDiscount);
 
   // Auto layout split cash / card on method updates
   useEffect(() => {
@@ -878,6 +879,15 @@ export default function POS({ products, customers, sales, onAddTransaction, cash
     const paidCard = paymentMethod === 'CARD' ? Number(cardAmountStr) || finalPrice : paymentMethod === 'SPLIT' ? Number(cardAmountStr) || 0 : 0;
     const paidD = paymentMethod === 'DEBT' ? finalPrice : 0;
 
+    if (![paidC, paidCard, paidD].every(value => Number.isSafeInteger(value) && value >= 0)) {
+      alert('Ошибка: суммы оплаты должны быть целыми положительными числами.');
+      return;
+    }
+    if (paymentMethod === 'SPLIT' && paidC + paidCard !== finalPrice) {
+      alert(`Ошибка: сумма наличной и безналичной оплаты должна равняться итогу чека (${finalPrice} руб.).`);
+      return;
+    }
+
     // Check if customer limits are valid for Debt payment
     if (paymentMethod === 'DEBT' && !selectedCustomerId) {
       alert('Ошибка: Для оформления продажи в КРЕДИТ необходимо выбрать клиента из списка CRM!');
@@ -933,7 +943,9 @@ export default function POS({ products, customers, sales, onAddTransaction, cash
         paidCash: newSale.paidCash,
         paidCard: newSale.paidCard,
         paidDebt: newSale.paidDebt,
-        customer: selectedCustomer
+        customerId: newSale.customerId,
+        customer: selectedCustomer,
+        synced: newSale.synced
       });
 
       // Reset checkout states
@@ -1665,6 +1677,15 @@ export default function POS({ products, customers, sales, onAddTransaction, cash
                 </button>
               </div>
 
+              {!isOnline && (paymentMethod === 'DEBT' || paymentMethod === 'SPLIT') && selectedCustomerId && (
+                <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-[11px] leading-relaxed text-amber-200">
+                  <div className="mb-1 flex items-center gap-1.5 font-bold">
+                    <AlertCircle className="h-4 w-4" /> Офлайн: баланс клиента может быть устаревшим
+                  </div>
+                  Данные взяты из локального кеша. Другой кассир мог изменить долг после последнего обновления. Продажа сохранится на устройстве, а сервер проверит актуальный лимит при синхронизации. До подтверждения сервером операция может остаться конфликтной.
+                </div>
+              )}
+
               {paymentMethod === 'SPLIT' && (
                 <div className="grid grid-cols-2 gap-3 pt-2">
                   <div className="space-y-1">
@@ -1931,17 +1952,20 @@ export default function POS({ products, customers, sales, onAddTransaction, cash
               </p>
             </div>
 
-            {/* Simulated Fiscal QR Code */}
-            <div className="flex flex-col items-center justify-center space-y-1 bg-[#161920] py-3 rounded-2xl border border-slate-800">
-              <QrCode className="w-16 h-16 text-slate-400" />
-              <span className="text-[8px] font-mono text-slate-500">ФП: 9942398402 | ФД: 10423</span>
-              <span className="text-[9px] text-blue-400 font-bold tracking-wider uppercase font-mono">ОФД ПРОВЕДЕНО</span>
+            <div className="flex flex-col items-center justify-center space-y-1 bg-[#161920] py-3 px-3 rounded-2xl border border-slate-800 text-center">
+              <Receipt className="w-10 h-10 text-slate-400" />
+              <span className="text-[9px] font-bold text-slate-300">ЧЕК RETAILOS</span>
+              <span className="text-[9px] text-amber-300">Не является фискальным документом</span>
+              {receiptToShow.synced === false && (
+                <span className="text-[9px] text-amber-400 font-bold">Сохранён локально — ожидает синхронизации</span>
+              )}
             </div>
 
             <div className="flex gap-2">
               <button
                 onClick={() => {
-                  alert('Имитация: Печать чека на Bluetooth-термопринтер 58мм завершена успешно!');
+                  const customerName = customers.find(customer => customer.id === receiptToShow.customerId)?.name || '';
+                  handleIframePrint(buildThermalReceiptHTML(receiptToShow, cashierName, customerName));
                   setReceiptToShow(null);
                 }}
                 className="flex-1 py-1.5 bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-xl text-xs flex items-center justify-center gap-1.5 cursor-pointer"

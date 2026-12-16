@@ -12,15 +12,35 @@ import {
   Employee
 } from '../types';
 
-let jwtToken: string | null = localStorage.getItem('jwt_token');
+export class ApiError extends Error {
+  status: number;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+  }
+}
+
+let jwtToken: string | null = (() => {
+  try {
+    return localStorage.getItem('jwt_token');
+  } catch {
+    return null;
+  }
+})();
 
 export const apiTokenManager = {
   setToken(token: string | null) {
     jwtToken = token;
-    if (token) {
-      localStorage.setItem('jwt_token', token);
-    } else {
-      localStorage.removeItem('jwt_token');
+    try {
+      if (token) {
+        localStorage.setItem('jwt_token', token);
+      } else {
+        localStorage.removeItem('jwt_token');
+      }
+    } catch (error) {
+      console.warn('JWT token could not be persisted in localStorage.', error);
     }
   },
   getToken() {
@@ -47,7 +67,7 @@ async function apiRequest<T>(path: string, options: RequestInit = {}): Promise<T
   if (response.status === 401) {
     apiTokenManager.setToken(null);
     window.dispatchEvent(new Event('api-unauthorized'));
-    throw new Error('Unauthorized');
+    throw new ApiError('Unauthorized', 401);
   }
 
   let data: any = null;
@@ -60,7 +80,7 @@ async function apiRequest<T>(path: string, options: RequestInit = {}): Promise<T
   }
 
   if (!response.ok) {
-    throw new Error(data?.error || data?.description || data?.message || `HTTP error ${response.status}`);
+    throw new ApiError(data?.error || data?.description || data?.message || `HTTP error ${response.status}`, response.status);
   }
 
   return data as T;
@@ -268,6 +288,12 @@ export const api = {
         body: JSON.stringify(data)
       });
     },
+    update(id: string, data: Pick<BusinessExpense, 'category' | 'amount' | 'date' | 'notes'>): Promise<BusinessExpense> {
+      return apiRequest<BusinessExpense>(`/api/expenses/${id}`, {
+        method: 'PUT',
+        body: JSON.stringify(data)
+      });
+    },
     delete(id: string): Promise<void> {
       return apiRequest<void>(`/api/expenses/${id}`, {
         method: 'DELETE'
@@ -315,14 +341,14 @@ export const api = {
     getPending(): Promise<SyncTask[]> {
       return apiRequest<SyncTask[]>('/api/sync/pending');
     },
-    resolve(id: string, status: 'RESOLVED' | 'CONFLICT'): Promise<void> {
+    resolve(id: string, status: 'CONFLICT'): Promise<void> {
       return apiRequest<void>(`/api/sync/resolve/${id}`, {
         method: 'POST',
         body: JSON.stringify({ status })
       });
     },
-    sessionSync(tasks: any[]): Promise<{ ok: boolean; customers: Customer[]; debtPayments: DebtPayment[] }> {
-      return apiRequest<{ ok: boolean; customers: Customer[]; debtPayments: DebtPayment[] }>('/api/session/sync', {
+    sessionSync(tasks: any[]): Promise<{ ok: boolean; tasksResults?: { taskId: string; status: 'RESOLVED' | 'CONFLICT' | 'PENDING'; duplicate?: boolean; error?: string }[]; customers: Customer[]; debtPayments: DebtPayment[] }> {
+      return apiRequest<{ ok: boolean; tasksResults?: { taskId: string; status: 'RESOLVED' | 'CONFLICT' | 'PENDING'; duplicate?: boolean; error?: string }[]; customers: Customer[]; debtPayments: DebtPayment[] }>('/api/session/sync', {
         method: 'POST',
         body: JSON.stringify({ tasks })
       });

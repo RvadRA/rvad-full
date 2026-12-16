@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { db } from '../db/connection';
-import { syncTasks, saleTransactions, products, customers, stockCorrectionLogs, securityAuditLogs, debtPayments, employees } from '../db/schema';
-import { eq } from 'drizzle-orm';
+import { syncTasks, saleTransactions, products, customers, stockCorrectionLogs, securityAuditLogs, debtPayments, employees, businessExpenses, suppliers, categories } from '../db/schema';
+import { eq, sql } from 'drizzle-orm';
 import { requireAuth } from '../middleware/requireAuth';
 import { UserRole } from '../../src/types';
 
@@ -20,9 +20,12 @@ router.get('/pending', requireAuth(), async (req, res) => {
 // POST resolve a task manually
 router.post('/resolve/:id', requireAuth([UserRole.OWNER, UserRole.ADMIN]), async (req, res) => {
   const { id } = req.params;
-  const { status } = req.body; // 'RESOLVED' or 'CONFLICT'
+  const { status } = req.body;
+  if (status !== 'CONFLICT') {
+    return res.status(400).json({ error: 'Tasks can only be marked as CONFLICT manually. RESOLVED requires server-confirmed execution.' });
+  }
   try {
-    await db.update(syncTasks).set({ status }).where(eq(syncTasks.id, id));
+    await db.update(syncTasks).set({ status: 'CONFLICT' }).where(eq(syncTasks.id, id));
     return res.json({ success: true });
   } catch (error: any) {
     return res.status(500).json({ error: error.message });
@@ -43,108 +46,411 @@ router.post('/session/sync', requireAuth(), async (req, res) => {
 
     const results: any[] = [];
     if (tasks && Array.isArray(tasks)) {
+      let blockedByConflict = false;
       for (const task of tasks) {
         const taskId = task.id || `task-${Math.floor(1000 + Math.random() * 9000)}`;
-        
-        // Save the task to the DB first
-        await db.insert(syncTasks).values({
-          id: taskId,
-          type: task.type,
-          payload: task.payload,
-          timestamp: task.timestamp ? new Date(task.timestamp) : new Date(),
-          status: 'PENDING',
-        });
+        // A task already confirmed by the server stays resolved even if the device
+        // is now signed in with a different employee role or an earlier task conflicts.
+        const existingTask = await db.select().from(syncTasks).where(eq(syncTasks.id, taskId));
+        if (existingTask.length > 0 && existingTask[0].status === 'RESOLVED') {
+          results.push({ taskId, status: 'RESOLVED', duplicate: true });
+          continue;
+        }
+        if (blockedByConflict) {
+          results.push({ taskId, status: 'PENDING', error: 'BLOCKED_BY_PREVIOUS_CONFLICT' });
+          continue;
+        }
+
+        const role = (req as any).user?.role as UserRole;
+        const adminRoles = [UserRole.OWNER, UserRole.ADMIN];
+        const salesRoles = [...adminRoles, UserRole.CASHIER];
+        const warehouseRoles = [...adminRoles, UserRole.WAREHOUSE];
+        const allowed =
+          (['SALE_TRANSACTION', 'DEBT_PAYMENT'].includes(task.type) && salesRoles.includes(role)) ||
+          (['STOCK_CORRECTION', 'GOODS_RECEIPT', 'PRODUCT_CREATE', 'PRODUCT_UPDATE'].includes(task.type) && warehouseRoles.includes(role)) ||
+          (['CATEGORY_CREATE', 'CATEGORY_UPDATE', 'CATEGORY_DELETE', 'EXPENSE_UPDATE', 'EXPENSE_DELETE', 'CUSTOMER_DELETE', 'SUPPLIER_DELETE'].includes(task.type) && adminRoles.includes(role)) ||
+          (['EXPENSE_CREATE', 'CUSTOMER_CREATE', 'CUSTOMER_UPDATE', 'SUPPLIER_CREATE', 'SUPPLIER_UPDATE'].includes(task.type));
+        if (!allowed) {
+          results.push({ taskId, status: 'CONFLICT', error: 'OPERATION_NOT_ALLOWED_FOR_CURRENT_ROLE' });
+          blockedByConflict = true;
+          continue;
+        }
+
+        if (existingTask.length === 0) {
+          await db.insert(syncTasks).values({
+            id: taskId,
+            type: task.type,
+            payload: task.payload,
+            timestamp: task.timestamp ? new Date(task.timestamp) : new Date(),
+            status: 'PENDING',
+          });
+        } else {
+          await db.update(syncTasks).set({ status: 'PENDING' }).where(eq(syncTasks.id, taskId));
+        }
 
         // Run conflict resolution rules
         try {
           const resolveResult = await db.transaction(async (tx) => {
             if (task.type === 'SALE_TRANSACTION') {
               const sale = task.payload;
-              
-              // Conflict rule: if stock goes negative, raise conflict
+              const saleTotals = [sale?.totalPriceBuy, sale?.totalBeforeDiscount, sale?.totalDiscount, sale?.finalPrice, sale?.paidCash ?? 0, sale?.paidCard ?? 0, sale?.paidDebt ?? 0];
+              if (!sale?.id || !Array.isArray(sale.items) || sale.items.length === 0 ||
+                  !['CASH', 'CARD', 'DEBT', 'SPLIT'].includes(sale.paymentMethod) ||
+                  (sale.paymentMethod === 'DEBT' && !sale.customerId) ||
+                  saleTotals.some(value => !Number.isSafeInteger(value) || value < 0)) {
+                throw new Error('INVALID_SALE_TRANSACTION_PAYLOAD');
+              }
               for (const item of sale.items) {
-                const prod = await tx.select().from(products).where(eq(products.id, item.productId));
-                if (prod.length === 0 || prod[0].stock < item.quantity) {
+                if (!item?.productId || !Number.isSafeInteger(item.quantity) || item.quantity <= 0 ||
+                    !Number.isSafeInteger(item.priceBuy) || item.priceBuy < 0 ||
+                    !Number.isSafeInteger(item.priceSell) || item.priceSell < 0 ||
+                    !Number.isFinite(item.discountPercent) || item.discountPercent < 0 || item.discountPercent > 100) {
+                  throw new Error('INVALID_SALE_ITEM_PAYLOAD');
+                }
+              }
+
+              // The receipt ID is the operation-level idempotency key. Check it before
+              // stock validation so a retry of an already committed receipt always resolves.
+              const insertedSale = await tx.insert(saleTransactions).values({
+                ...sale,
+                timestamp: new Date(sale.timestamp),
+                synced: true,
+                status: 'delivered',
+              }).onConflictDoNothing({ target: saleTransactions.id }).returning({ id: saleTransactions.id });
+
+              if (insertedSale.length === 0) {
+                await tx.update(syncTasks).set({ status: 'RESOLVED' }).where(eq(syncTasks.id, taskId));
+                return { taskId, status: 'RESOLVED', duplicate: true };
+              }
+
+              // Decrement stock atomically. Concurrent sales cannot both consume the
+              // same final units, and a failed decrement rolls the receipt insert back.
+              for (let index = 0; index < sale.items.length; index += 1) {
+                const item = sale.items[index];
+                const updatedProducts = await tx.update(products)
+                  .set({ stock: sql`${products.stock} - ${item.quantity}` })
+                  .where(sql`${products.id} = ${item.productId} AND ${products.stock} >= ${item.quantity}`)
+                  .returning({ stock: products.stock, name: products.name });
+                if (updatedProducts.length === 0) {
                   throw new Error('CONFLICT_NEGATIVE_STOCK');
                 }
-              }
-
-              // Apply sale transaction customer debt updates
-              if (sale.customerId && (sale.paymentMethod === 'DEBT' || sale.paidDebt > 0)) {
-                const cust = await tx.select().from(customers).where(eq(customers.id, sale.customerId));
-                if (cust.length > 0) {
-                  const addDebt = sale.paymentMethod === 'DEBT' ? sale.finalPrice : sale.paidDebt;
-                  await tx.update(customers)
-                    .set({ debt: cust[0].debt + addDebt })
-                    .where(eq(customers.id, sale.customerId));
-                }
-              }
-
-              // Update products stock & write logs
-              for (const item of sale.items) {
-                const prod = (await tx.select().from(products).where(eq(products.id, item.productId)))[0];
-                await tx.update(products)
-                  .set({ stock: Math.max(0, prod.stock - item.quantity) })
-                  .where(eq(products.id, item.productId));
+                const updatedProduct = updatedProducts[0];
+                const oldStock = updatedProduct.stock + item.quantity;
 
                 await tx.insert(stockCorrectionLogs).values({
-                  id: `corr-${Math.floor(10000 + Math.random() * 90000)}`,
+                  id: `offline-sale-${sale.id}-${index}`,
                   productId: item.productId,
-                  productName: prod.name,
-                  oldStock: prod.stock,
-                  newStock: Math.max(0, prod.stock - item.quantity),
+                  productName: updatedProduct.name,
+                  oldStock,
+                  newStock: updatedProduct.stock,
                   type: 'SALE',
+                  timestamp: new Date(sale.timestamp),
                   notes: `Синхронизация офлайн-чека #${sale.id.split('-').pop()?.toUpperCase() || sale.id.toUpperCase()}`,
                   cashierName: sale.cashierName || 'Offline Cashier',
                 });
               }
 
-              // Insert transaction record
-              await tx.insert(saleTransactions).values({
-                ...sale,
-                timestamp: new Date(sale.timestamp),
-                synced: true,
-              });
-
-              // Mark task resolved
-              await tx.update(syncTasks).set({ status: 'RESOLVED' }).where(eq(syncTasks.id, taskId));
-              return { taskId, status: 'RESOLVED' };
-
-            } else if (task.type === 'DEBT_PAYMENT') {
-              const payment = task.payload;
-              const cust = await tx.select().from(customers).where(eq(customers.id, payment.customerId));
-              if (cust.length > 0) {
-                await tx.update(customers)
-                  .set({ debt: Math.max(0, cust[0].debt - payment.amount) })
-                  .where(eq(customers.id, payment.customerId));
+              // Atomic increment prevents concurrent sales from overwriting each other's debt.
+              if (sale.customerId && (sale.paymentMethod === 'DEBT' || sale.paidDebt > 0)) {
+                const addDebt = sale.paymentMethod === 'DEBT' ? sale.finalPrice : sale.paidDebt;
+                if (!Number.isSafeInteger(addDebt) || addDebt < 0) throw new Error('INVALID_SALE_DEBT_AMOUNT');
+                if (addDebt > 0) {
+                  const customer = await tx.select({ debt: customers.debt, debtLimit: customers.debtLimit })
+                    .from(customers).where(eq(customers.id, sale.customerId));
+                  if (customer.length === 0) throw new Error('CUSTOMER_NOT_FOUND');
+                  if (customer[0].debt + addDebt > customer[0].debtLimit) {
+                    throw new Error('DEBT_LIMIT_EXCEEDED');
+                  }
+                  const updatedCustomer = await tx.update(customers)
+                    .set({ debt: sql`${customers.debt} + ${addDebt}` })
+                    .where(sql`${customers.id} = ${sale.customerId} AND ${customers.debt} + ${addDebt} <= ${customers.debtLimit}`)
+                    .returning({ id: customers.id });
+                  if (updatedCustomer.length === 0) throw new Error('DEBT_LIMIT_EXCEEDED');
+                }
               }
 
-              await tx.insert(debtPayments).values({
+              await tx.insert(securityAuditLogs).values({
+                id: `aud-offline-sale-${sale.id}`,
+                timestamp: new Date(sale.timestamp),
+                role,
+                userName: sale.cashierName || 'Offline Cashier',
+                action: 'Офлайн-продажа синхронизирована',
+                details: `Синхронизирован чек #${sale.id.split('-').pop()?.toUpperCase() || sale.id.toUpperCase()} на сумму ${sale.finalPrice}.`,
+                severity: 'INFO',
+              });
+              await tx.update(syncTasks).set({ status: 'RESOLVED' }).where(eq(syncTasks.id, taskId));
+              return { taskId, status: 'RESOLVED', duplicate: false };
+            } else if (task.type === 'DEBT_PAYMENT') {
+              const payment = task.payload;
+              if (!payment?.id || !payment.customerId || !Number.isSafeInteger(payment.amount) || payment.amount <= 0) {
+                throw new Error('INVALID_DEBT_PAYMENT_PAYLOAD');
+              }
+              const cust = await tx.select().from(customers).where(eq(customers.id, payment.customerId));
+              if (cust.length === 0) throw new Error('CUSTOMER_NOT_FOUND');
+              // Insert first with a unique payment ID. Only the transaction that inserts it may reduce debt.
+              const inserted = await tx.insert(debtPayments).values({
                 ...payment,
                 timestamp: new Date(payment.timestamp),
                 synced: true,
-              });
-
+              }).onConflictDoNothing({ target: debtPayments.id }).returning({ id: debtPayments.id });
+              if (inserted.length > 0) {
+                const updatedCustomer = await tx.update(customers)
+                  .set({ debt: sql`GREATEST(${customers.debt} - ${payment.amount}, 0)` })
+                  .where(eq(customers.id, payment.customerId))
+                  .returning({ debt: customers.debt });
+                await tx.insert(securityAuditLogs).values({
+                  id: `aud-offline-payment-${payment.id}`,
+                  timestamp: new Date(payment.timestamp),
+                  role,
+                  userName: (req as any).user.name || 'Offline Sync',
+                  action: 'Офлайн-погашение долга синхронизировано',
+                  details: `Клиент ${payment.customerName || payment.customerId}: погашение ${payment.amount}. Остаток долга: ${updatedCustomer[0]?.debt ?? 'неизвестен'}.`,
+                  severity: 'INFO',
+                });
+              }
               await tx.update(syncTasks).set({ status: 'RESOLVED' }).where(eq(syncTasks.id, taskId));
-              return { taskId, status: 'RESOLVED' };
+              return { taskId, status: 'RESOLVED', duplicate: inserted.length === 0 };
 
             } else if (task.type === 'STOCK_CORRECTION') {
               const corr = task.payload;
-              const prod = await tx.select().from(products).where(eq(products.id, corr.productId));
-              if (prod.length > 0) {
-                await tx.update(products).set({ stock: corr.newStock }).where(eq(products.id, corr.productId));
-                await tx.insert(stockCorrectionLogs).values({
-                  ...corr,
-                  timestamp: new Date(corr.timestamp),
-                });
+              if (!corr?.id || !corr.productId || !Number.isSafeInteger(corr.oldStock) || !Number.isSafeInteger(corr.newStock) || corr.newStock < 0) {
+                throw new Error('INVALID_STOCK_CORRECTION_PAYLOAD');
+              }
+              const claimed = await tx.insert(stockCorrectionLogs).values({
+                ...corr,
+                timestamp: new Date(corr.timestamp),
+              }).onConflictDoNothing({ target: stockCorrectionLogs.id }).returning({ id: stockCorrectionLogs.id });
+              if (claimed.length === 0) {
+                await tx.update(syncTasks).set({ status: 'RESOLVED' }).where(eq(syncTasks.id, taskId));
+                return { taskId, status: 'RESOLVED', duplicate: true };
+              }
+              const updated = await tx.update(products)
+                .set({ stock: corr.newStock })
+                .where(sql`${products.id} = ${corr.productId} AND ${products.stock} = ${corr.oldStock}`)
+                .returning({ id: products.id, name: products.name });
+              if (updated.length === 0) {
+                const current = await tx.select({ stock: products.stock }).from(products).where(eq(products.id, corr.productId));
+                if (current.length === 0) throw new Error('PRODUCT_NOT_FOUND');
+                throw new Error('CONFLICT_STOCK_CHANGED');
+              }
+              await tx.update(stockCorrectionLogs).set({ productName: updated[0].name }).where(eq(stockCorrectionLogs.id, corr.id));
+              await tx.update(syncTasks).set({ status: 'RESOLVED' }).where(eq(syncTasks.id, taskId));
+              return { taskId, status: 'RESOLVED', duplicate: false };
+
+            } else if (task.type === 'GOODS_RECEIPT') {
+              const receipt = task.payload;
+              const corr = receipt?.correction;
+              const quantity = corr?.newStock - corr?.oldStock;
+              if (!corr?.id || !corr.productId || !Number.isSafeInteger(corr.oldStock) || !Number.isSafeInteger(corr.newStock) || !Number.isSafeInteger(quantity) || quantity <= 0 || !receipt.supplierId || !Number.isSafeInteger(receipt.debtIncrease) || receipt.debtIncrease < 0) {
+                throw new Error('INVALID_GOODS_RECEIPT_PAYLOAD');
+              }
+              const supplier = await tx.select({ id: suppliers.id }).from(suppliers).where(eq(suppliers.id, receipt.supplierId));
+              if (supplier.length === 0) throw new Error('SUPPLIER_NOT_FOUND');
+
+              // Claim the receipt log before side effects. Its unique ID makes concurrent
+              // retries with different queue IDs idempotent as one atomic operation.
+              const claimed = await tx.insert(stockCorrectionLogs).values({
+                ...corr,
+                timestamp: new Date(corr.timestamp),
+              }).onConflictDoNothing({ target: stockCorrectionLogs.id }).returning({ id: stockCorrectionLogs.id });
+              if (claimed.length === 0) {
+                await tx.update(syncTasks).set({ status: 'RESOLVED' }).where(eq(syncTasks.id, taskId));
+                return { taskId, status: 'RESOLVED', duplicate: true };
+              }
+              {
+                const updated = await tx.update(products)
+                  .set({ stock: sql`${products.stock} + ${quantity}` })
+                  .where(eq(products.id, corr.productId))
+                  .returning({ stock: products.stock, name: products.name });
+                if (updated.length === 0) throw new Error('PRODUCT_NOT_FOUND');
+                await tx.update(stockCorrectionLogs).set({
+                  oldStock: updated[0].stock - quantity,
+                  newStock: updated[0].stock,
+                  productName: updated[0].name,
+                }).where(eq(stockCorrectionLogs.id, corr.id));
+                if (receipt.debtIncrease > 0) {
+                  await tx.update(suppliers)
+                    .set({ debt: sql`${suppliers.debt} + ${receipt.debtIncrease}` })
+                    .where(eq(suppliers.id, receipt.supplierId));
+                }
               }
 
+              if (receipt.expense?.id) {
+                const existingExpense = await tx.select().from(businessExpenses).where(eq(businessExpenses.id, receipt.expense.id));
+                if (existingExpense.length === 0) {
+                  await tx.insert(businessExpenses).values({
+                    ...receipt.expense,
+                    timestamp: new Date(receipt.expense.timestamp || task.timestamp),
+                  });
+                }
+              }
+              await tx.update(syncTasks).set({ status: 'RESOLVED' }).where(eq(syncTasks.id, taskId));
+              return { taskId, status: 'RESOLVED', duplicate: claimed.length === 0 };
+
+            } else if (task.type === 'EXPENSE_CREATE') {
+              const expense = task.payload;
+              if (!expense?.id || !expense.category || !Number.isFinite(expense.amount) || expense.amount <= 0 || !expense.date) {
+                throw new Error('INVALID_EXPENSE_PAYLOAD');
+              }
+              const existingExpense = await tx.select().from(businessExpenses).where(eq(businessExpenses.id, expense.id));
+              if (existingExpense.length === 0) {
+                await tx.insert(businessExpenses).values({
+                  ...expense,
+                  timestamp: new Date(expense.timestamp || task.timestamp),
+                });
+              }
+              await tx.update(syncTasks).set({ status: 'RESOLVED' }).where(eq(syncTasks.id, taskId));
+              return { taskId, status: 'RESOLVED' };
+
+            } else if (task.type === 'EXPENSE_UPDATE') {
+              const expense = task.payload;
+              if (!expense?.id || !expense.category || !Number.isFinite(expense.amount) || expense.amount <= 0 || !expense.date) {
+                throw new Error('INVALID_EXPENSE_UPDATE_PAYLOAD');
+              }
+              const existingExpense = await tx.select().from(businessExpenses).where(eq(businessExpenses.id, expense.id));
+              if (existingExpense.length === 0) throw new Error('EXPENSE_NOT_FOUND');
+              await tx.update(businessExpenses).set({
+                category: expense.category,
+                amount: expense.amount,
+                date: expense.date,
+                notes: expense.notes ?? null,
+              }).where(eq(businessExpenses.id, expense.id));
+              await tx.update(syncTasks).set({ status: 'RESOLVED' }).where(eq(syncTasks.id, taskId));
+              return { taskId, status: 'RESOLVED' };
+
+            } else if (task.type === 'EXPENSE_DELETE') {
+              const expenseId = task.payload?.id;
+              if (!expenseId) throw new Error('INVALID_EXPENSE_DELETE_PAYLOAD');
+              await tx.delete(businessExpenses).where(eq(businessExpenses.id, expenseId));
+              await tx.update(syncTasks).set({ status: 'RESOLVED' }).where(eq(syncTasks.id, taskId));
+              return { taskId, status: 'RESOLVED' };
+
+            } else if (task.type === 'CUSTOMER_CREATE') {
+              const cust = task.payload;
+              if (!cust?.id || !cust.name || !cust.phone) throw new Error('INVALID_CUSTOMER_PAYLOAD');
+              await tx.insert(customers).values({
+                id: cust.id, name: cust.name, phone: cust.phone,
+                telegramChatId: cust.telegramChatId ?? null,
+                debt: 0, debtLimit: cust.debtLimit ?? 50000,
+                discountPercent: cust.discountPercent ?? 0, notes: cust.notes ?? null,
+              }).onConflictDoNothing({ target: customers.id });
               await tx.update(syncTasks).set({ status: 'RESOLVED' }).where(eq(syncTasks.id, taskId));
               return { taskId, status: 'RESOLVED' };
 
             } else if (task.type === 'CUSTOMER_UPDATE') {
               const cust = task.payload;
-              await tx.update(customers).set(cust).where(eq(customers.id, cust.id));
+              if (!cust?.id) throw new Error('INVALID_CUSTOMER_UPDATE_PAYLOAD');
+              const updated = await tx.update(customers).set({
+                name: cust.name, phone: cust.phone,
+                telegramChatId: cust.telegramChatId ?? null,
+                debtLimit: cust.debtLimit, discountPercent: cust.discountPercent,
+                notes: cust.notes ?? null,
+              }).where(eq(customers.id, cust.id)).returning({ id: customers.id });
+              if (updated.length === 0) throw new Error('CUSTOMER_NOT_FOUND');
+              await tx.update(syncTasks).set({ status: 'RESOLVED' }).where(eq(syncTasks.id, taskId));
+              return { taskId, status: 'RESOLVED' };
+
+            } else if (task.type === 'CUSTOMER_DELETE') {
+              const id = task.payload?.id;
+              if (!id) throw new Error('INVALID_CUSTOMER_DELETE_PAYLOAD');
+              await tx.delete(customers).where(eq(customers.id, id));
+              await tx.update(syncTasks).set({ status: 'RESOLVED' }).where(eq(syncTasks.id, taskId));
+              return { taskId, status: 'RESOLVED' };
+
+            } else if (task.type === 'SUPPLIER_CREATE') {
+              const supplier = task.payload;
+              if (!supplier?.id || !supplier.name || !supplier.phone || !supplier.company) throw new Error('INVALID_SUPPLIER_PAYLOAD');
+              await tx.insert(suppliers).values({
+                id: supplier.id, name: supplier.name, phone: supplier.phone,
+                company: supplier.company, debt: 0,
+              }).onConflictDoNothing({ target: suppliers.id });
+              await tx.update(syncTasks).set({ status: 'RESOLVED' }).where(eq(syncTasks.id, taskId));
+              return { taskId, status: 'RESOLVED' };
+
+            } else if (task.type === 'SUPPLIER_UPDATE') {
+              const supplier = task.payload;
+              if (!supplier?.id) throw new Error('INVALID_SUPPLIER_UPDATE_PAYLOAD');
+              const updated = await tx.update(suppliers).set({
+                name: supplier.name, phone: supplier.phone, company: supplier.company,
+              }).where(eq(suppliers.id, supplier.id)).returning({ id: suppliers.id });
+              if (updated.length === 0) throw new Error('SUPPLIER_NOT_FOUND');
+              await tx.update(syncTasks).set({ status: 'RESOLVED' }).where(eq(syncTasks.id, taskId));
+              return { taskId, status: 'RESOLVED' };
+
+            } else if (task.type === 'SUPPLIER_DELETE') {
+              const id = task.payload?.id;
+              if (!id) throw new Error('INVALID_SUPPLIER_DELETE_PAYLOAD');
+              await tx.delete(suppliers).where(eq(suppliers.id, id));
+              await tx.update(syncTasks).set({ status: 'RESOLVED' }).where(eq(syncTasks.id, taskId));
+              return { taskId, status: 'RESOLVED' };
+
+            } else if (task.type === 'CATEGORY_CREATE') {
+              const category = task.payload;
+              if (!category?.id || !category.name?.trim()) throw new Error('INVALID_CATEGORY_PAYLOAD');
+              await tx.insert(categories).values({
+                id: category.id, name: category.name.trim(), skuPrefix: category.skuPrefix ?? null,
+              }).onConflictDoNothing({ target: categories.id });
+              await tx.update(syncTasks).set({ status: 'RESOLVED' }).where(eq(syncTasks.id, taskId));
+              return { taskId, status: 'RESOLVED' };
+
+            } else if (task.type === 'CATEGORY_UPDATE') {
+              const category = task.payload;
+              if (!category?.id || !category.name?.trim()) throw new Error('INVALID_CATEGORY_UPDATE_PAYLOAD');
+              const updated = await tx.update(categories).set({
+                name: category.name.trim(), skuPrefix: category.skuPrefix ?? null,
+              }).where(eq(categories.id, category.id)).returning({ id: categories.id });
+              if (updated.length === 0) throw new Error('CATEGORY_NOT_FOUND');
+              await tx.update(syncTasks).set({ status: 'RESOLVED' }).where(eq(syncTasks.id, taskId));
+              return { taskId, status: 'RESOLVED' };
+
+            } else if (task.type === 'CATEGORY_DELETE') {
+              const id = task.payload?.id;
+              if (!id) throw new Error('INVALID_CATEGORY_DELETE_PAYLOAD');
+              await tx.delete(categories).where(eq(categories.id, id));
+              await tx.update(syncTasks).set({ status: 'RESOLVED' }).where(eq(syncTasks.id, taskId));
+              return { taskId, status: 'RESOLVED' };
+
+            } else if (task.type === 'PRODUCT_CREATE') {
+              const product = task.payload;
+              if (!product?.id || !product.name || !product.barcode || !Number.isSafeInteger(product.stock) || product.stock < 0) {
+                throw new Error('INVALID_PRODUCT_CREATE_PAYLOAD');
+              }
+              await tx.insert(products).values({
+                ...product,
+                imageUrl: product.imageUrl ?? null,
+                priceWholesale: product.priceWholesale ?? null,
+                supplierId: product.supplierId || null,
+                responsibleEmployeeId: product.responsibleEmployeeId || null,
+                originalPriceSell: product.originalPriceSell ?? null,
+                isPromo: product.isPromo ?? false,
+                promoLabel: product.promoLabel ?? null,
+              }).onConflictDoNothing({ target: products.id });
+              await tx.update(syncTasks).set({ status: 'RESOLVED' }).where(eq(syncTasks.id, taskId));
+              return { taskId, status: 'RESOLVED' };
+
+            } else if (task.type === 'PRODUCT_UPDATE') {
+              const product = task.payload;
+              if (!product?.id || !product.name || !product.barcode) {
+                throw new Error('INVALID_PRODUCT_UPDATE_PAYLOAD');
+              }
+              const updated = await tx.update(products).set({
+                name: product.name,
+                barcode: product.barcode,
+                category: product.category,
+                sku: product.sku,
+                imageUrl: product.imageUrl ?? null,
+                priceBuy: product.priceBuy,
+                priceSell: product.priceSell,
+                priceWholesale: product.priceWholesale ?? null,
+                minStock: product.minStock,
+                unit: product.unit,
+                supplierId: product.supplierId || null,
+                responsibleEmployeeId: product.responsibleEmployeeId ?? null,
+                originalPriceSell: product.originalPriceSell ?? null,
+                isPromo: product.isPromo ?? false,
+                promoLabel: product.promoLabel ?? null,
+              }).where(eq(products.id, product.id)).returning({ id: products.id });
+              if (updated.length === 0) throw new Error('PRODUCT_NOT_FOUND');
               await tx.update(syncTasks).set({ status: 'RESOLVED' }).where(eq(syncTasks.id, taskId));
               return { taskId, status: 'RESOLVED' };
             }
@@ -156,6 +462,7 @@ router.post('/session/sync', requireAuth(), async (req, res) => {
           console.error(`Offline sync conflict for task ${taskId}:`, err.message);
           await db.update(syncTasks).set({ status: 'CONFLICT' }).where(eq(syncTasks.id, taskId));
           results.push({ taskId, status: 'CONFLICT', error: err.message });
+          blockedByConflict = true;
         }
       }
     }

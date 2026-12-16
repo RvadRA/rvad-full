@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { db } from '../db/connection';
 import { debtPayments, customers, securityAuditLogs } from '../db/schema';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { requireAuth } from '../middleware/requireAuth';
 import { UserRole } from '../../src/types';
 
@@ -19,31 +19,24 @@ router.get('/', requireAuth(), async (req, res) => {
 router.post('/', requireAuth([UserRole.OWNER, UserRole.ADMIN, UserRole.CASHIER]), async (req, res) => {
   const { id, customerId, customerName, amount, paymentMethod, timestamp } = req.body;
   
-  if (typeof amount !== 'number' || amount <= 0) {
-    return res.status(400).json({ error: 'Amount must be a positive number' });
+  if (!Number.isSafeInteger(amount) || amount <= 0 || !customerId || !['CASH', 'CARD'].includes(paymentMethod)) {
+    return res.status(400).json({ error: 'A customer, a positive whole-number amount, and a valid payment method are required.' });
   }
 
   try {
     const paymentId = id || `pay-${Math.floor(10000 + Math.random() * 90000)}`;
     const paymentTimestamp = timestamp ? new Date(timestamp) : new Date();
 
+    // Idempotency: a retry with the same payment ID must not reduce customer debt twice.
+    const existingPayment = await db.select().from(debtPayments).where(eq(debtPayments.id, paymentId));
+    if (existingPayment.length > 0) {
+      return res.json(existingPayment[0]);
+    }
+
     const result = await db.transaction(async (tx) => {
-      // 1. Get customer info
-      const customerList = await tx.select().from(customers).where(eq(customers.id, customerId));
-      if (customerList.length === 0) {
-        throw new Error('Customer not found');
-      }
+      const customerList = await tx.select({ id: customers.id }).from(customers).where(eq(customers.id, customerId));
+      if (customerList.length === 0) throw new Error('Customer not found');
 
-      const customer = customerList[0];
-      // 2. Calculate and floor debt at 0
-      const newDebt = Math.max(0, customer.debt - amount);
-
-      // 3. Update customer debt
-      await tx.update(customers)
-        .set({ debt: newDebt })
-        .where(eq(customers.id, customerId));
-
-      // 4. Write debt payment log
       const newPayment = {
         id: paymentId,
         customerId,
@@ -53,16 +46,32 @@ router.post('/', requireAuth([UserRole.OWNER, UserRole.ADMIN, UserRole.CASHIER])
         timestamp: paymentTimestamp,
         synced: true,
       };
-      await tx.insert(debtPayments).values(newPayment);
 
-      // 5. Write Security Audit Log
+      // The unique payment ID is claimed before changing the balance. Concurrent retries
+      // with the same ID therefore cannot apply the debt reduction twice.
+      const inserted = await tx.insert(debtPayments).values(newPayment)
+        .onConflictDoNothing({ target: debtPayments.id })
+        .returning({ id: debtPayments.id });
+      if (inserted.length === 0) {
+        const existing = await tx.select().from(debtPayments).where(eq(debtPayments.id, paymentId));
+        if (existing.length === 0) throw new Error('PAYMENT_ID_CONFLICT');
+        return existing[0];
+      }
+
+      // Atomic decrement avoids lost updates when multiple cashiers collect payments concurrently.
+      const updatedCustomer = await tx.update(customers)
+        .set({ debt: sql`GREATEST(${customers.debt} - ${amount}, 0)` })
+        .where(eq(customers.id, customerId))
+        .returning({ debt: customers.debt });
+      if (updatedCustomer.length === 0) throw new Error('Customer not found');
+
       await tx.insert(securityAuditLogs).values({
         id: `aud-${Date.now()}-${Math.floor(1000 + Math.random() * 9000)}`,
         timestamp: paymentTimestamp,
         role: (req as any).user.role,
         userName: (req as any).user.name,
         action: 'Долг погашен',
-        details: `Клиент '${customerName}' внес ${amount} руб. (${paymentMethod}). Остаток долга: ${newDebt} руб.`,
+        details: `Клиент '${customerName}' внес ${amount} руб. (${paymentMethod}). Остаток долга: ${updatedCustomer[0].debt} руб.`,
         severity: 'INFO',
       });
 
@@ -71,6 +80,13 @@ router.post('/', requireAuth([UserRole.OWNER, UserRole.ADMIN, UserRole.CASHIER])
 
     return res.json(result);
   } catch (error: any) {
+    // Handle a concurrent retry after another request committed the same payment ID.
+    const committedPayment = id
+      ? await db.select().from(debtPayments).where(eq(debtPayments.id, id)).catch(() => [])
+      : [];
+    if (committedPayment.length > 0) {
+      return res.json(committedPayment[0]);
+    }
     return res.status(500).json({ error: error.message });
   }
 });

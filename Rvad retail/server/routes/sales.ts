@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { db } from '../db/connection';
 import { products, customers, saleTransactions, stockCorrectionLogs, securityAuditLogs } from '../db/schema';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { requireAuth } from '../middleware/requireAuth';
 import { UserRole } from '../../src/types';
 
@@ -36,68 +36,28 @@ router.post('/', requireAuth([UserRole.OWNER, UserRole.ADMIN, UserRole.CASHIER])
     forceOverLimit
   } = req.body;
 
+  const saleId = id || `sale-${Math.floor(10000 + Math.random() * 90000)}`;
+  const moneyFields = [totalPriceBuy, totalBeforeDiscount, totalDiscount, finalPrice, paidCash ?? 0, paidCard ?? 0, paidDebt ?? 0];
+  if (!Array.isArray(items) || items.length === 0 ||
+      !['CASH', 'CARD', 'DEBT', 'SPLIT'].includes(paymentMethod) ||
+      (paymentMethod === 'DEBT' && !customerId) ||
+      moneyFields.some(value => !Number.isSafeInteger(value) || value < 0) ||
+      items.some((item: any) =>
+        !item?.productId ||
+        !Number.isSafeInteger(item.quantity) || item.quantity <= 0 ||
+        !Number.isSafeInteger(item.priceBuy) || item.priceBuy < 0 ||
+        !Number.isSafeInteger(item.priceSell) || item.priceSell < 0 ||
+        !Number.isFinite(item.discountPercent) || item.discountPercent < 0 || item.discountPercent > 100
+      )) {
+    return res.status(400).json({ error: 'INVALID_SALE_PAYLOAD' });
+  }
+
+  const saleTimestamp = timestamp ? new Date(timestamp) : new Date();
+  const userRole = (req as any).user.role;
+  const isPrivileged = userRole === UserRole.OWNER || userRole === UserRole.ADMIN;
+
   try {
-    const saleId = id || `sale-${Math.floor(10000 + Math.random() * 90000)}`;
-    const saleTimestamp = timestamp ? new Date(timestamp) : new Date();
-
     const resultTransaction = await db.transaction(async (tx) => {
-      // 1. Process customer debt if payment is debt or split
-      if (customerId && (paymentMethod === 'DEBT' || paidDebt > 0)) {
-        const customerList = await tx.select().from(customers).where(eq(customers.id, customerId));
-        if (customerList.length === 0) {
-          throw new Error('Customer not found');
-        }
-
-        const customer = customerList[0];
-        const additionalDebt = paymentMethod === 'DEBT' ? finalPrice : paidDebt;
-        const newDebt = customer.debt + additionalDebt;
-
-        // Check debt limit rules
-        if (newDebt > customer.debtLimit) {
-          const userRole = (req as any).user.role;
-          const isPrivileged = userRole === UserRole.OWNER || userRole === UserRole.ADMIN;
-          if (!isPrivileged || !forceOverLimit) {
-            throw new Error('DEBT_LIMIT_EXCEEDED');
-          }
-        }
-
-        // Update customer debt
-        await tx.update(customers)
-          .set({ debt: newDebt })
-          .where(eq(customers.id, customerId));
-      }
-
-      // 2. Adjust products stock & write stock correction logs
-      for (const item of items) {
-        const productList = await tx.select().from(products).where(eq(products.id, item.productId));
-        if (productList.length === 0) {
-          throw new Error(`Product ${item.productId} not found`);
-        }
-
-        const product = productList[0];
-        const oldStock = product.stock;
-        const newStock = Math.max(0, oldStock - item.quantity);
-
-        // Update product stock
-        await tx.update(products)
-          .set({ stock: newStock })
-          .where(eq(products.id, item.productId));
-
-        // Write Stock Correction Log (type: 'SALE')
-        await tx.insert(stockCorrectionLogs).values({
-          id: `corr-${Math.floor(10000 + Math.random() * 90000)}`,
-          productId: item.productId,
-          productName: product.name,
-          oldStock,
-          newStock,
-          type: 'SALE',
-          timestamp: saleTimestamp,
-          notes: `Продажа по чеку #${saleId.split('-').pop()?.toUpperCase() || saleId.toUpperCase()}`,
-          cashierName: cashierName || (req as any).user.name || 'System',
-        });
-      }
-
-      // 3. Write sale transaction record
       const newTransaction = {
         id: saleId,
         timestamp: saleTimestamp,
@@ -116,13 +76,66 @@ router.post('/', requireAuth([UserRole.OWNER, UserRole.ADMIN, UserRole.CASHIER])
         status: 'delivered' as const,
       };
 
-      await tx.insert(saleTransactions).values(newTransaction);
+      // Claim the receipt ID first. No stock or debt side effect is applied on a retry.
+      const insertedSale = await tx.insert(saleTransactions).values(newTransaction)
+        .onConflictDoNothing({ target: saleTransactions.id })
+        .returning({ id: saleTransactions.id });
+      if (insertedSale.length === 0) {
+        const existing = await tx.select().from(saleTransactions).where(eq(saleTransactions.id, saleId));
+        if (existing.length === 0) throw new Error('SALE_ID_CONFLICT');
+        return existing[0];
+      }
 
-      // 4. Write Security Audit Log
+      if (customerId && (paymentMethod === 'DEBT' || (Number.isSafeInteger(paidDebt) && paidDebt > 0))) {
+        const additionalDebt = paymentMethod === 'DEBT' ? finalPrice : paidDebt;
+        const customer = await tx.select({ id: customers.id, debtLimit: customers.debtLimit }).from(customers)
+          .where(eq(customers.id, customerId));
+        if (customer.length === 0) throw new Error('Customer not found');
+
+        if (additionalDebt > 0) {
+          if (forceOverLimit && isPrivileged) {
+            await tx.update(customers)
+              .set({ debt: sql`${customers.debt} + ${additionalDebt}` })
+              .where(eq(customers.id, customerId));
+          } else {
+            const updatedCustomer = await tx.update(customers)
+              .set({ debt: sql`${customers.debt} + ${additionalDebt}` })
+              .where(sql`${customers.id} = ${customerId} AND ${customers.debt} + ${additionalDebt} <= ${customers.debtLimit}`)
+              .returning({ debt: customers.debt });
+            if (updatedCustomer.length === 0) throw new Error('DEBT_LIMIT_EXCEEDED');
+          }
+        }
+      }
+
+      for (let index = 0; index < items.length; index += 1) {
+        const item = items[index];
+        const updatedProducts = await tx.update(products)
+          .set({ stock: sql`${products.stock} - ${item.quantity}` })
+          .where(sql`${products.id} = ${item.productId} AND ${products.stock} >= ${item.quantity}`)
+          .returning({ stock: products.stock, name: products.name });
+        if (updatedProducts.length === 0) {
+          const existingProduct = await tx.select({ id: products.id }).from(products).where(eq(products.id, item.productId));
+          throw new Error(existingProduct.length === 0 ? `Product ${item.productId} not found` : 'CONFLICT_NEGATIVE_STOCK');
+        }
+
+        const updatedProduct = updatedProducts[0];
+        await tx.insert(stockCorrectionLogs).values({
+          id: `sale-${saleId}-${index}`,
+          productId: item.productId,
+          productName: updatedProduct.name,
+          oldStock: updatedProduct.stock + item.quantity,
+          newStock: updatedProduct.stock,
+          type: 'SALE',
+          timestamp: saleTimestamp,
+          notes: `Продажа по чеку #${saleId.split('-').pop()?.toUpperCase() || saleId.toUpperCase()}`,
+          cashierName: newTransaction.cashierName,
+        });
+      }
+
       await tx.insert(securityAuditLogs).values({
-        id: `aud-${Date.now()}-${Math.floor(1000 + Math.random() * 9000)}`,
+        id: `aud-sale-${saleId}`,
         timestamp: saleTimestamp,
-        role: (req as any).user.role,
+        role: userRole,
         userName: (req as any).user.name,
         action: 'Продажа проведена',
         details: `Пробит чек #${saleId.split('-').pop()?.toUpperCase() || saleId.toUpperCase()} на сумму ${finalPrice} руб. Способ оплаты: ${paymentMethod}.`,
@@ -134,8 +147,14 @@ router.post('/', requireAuth([UserRole.OWNER, UserRole.ADMIN, UserRole.CASHIER])
 
     return res.json(resultTransaction);
   } catch (error: any) {
+    // A concurrent retry with the same receipt ID returns the committed sale.
+    const committedSale = await db.select().from(saleTransactions).where(eq(saleTransactions.id, saleId)).catch(() => []);
+    if (committedSale.length > 0) return res.json(committedSale[0]);
     if (error.message === 'DEBT_LIMIT_EXCEEDED') {
       return res.status(400).json({ error: 'DEBT_LIMIT_EXCEEDED', description: 'Превышен лимит долга клиента.' });
+    }
+    if (error.message === 'CONFLICT_NEGATIVE_STOCK') {
+      return res.status(409).json({ error: 'CONFLICT_NEGATIVE_STOCK', description: 'Недостаточно товара на складе.' });
     }
     return res.status(500).json({ error: error.message });
   }

@@ -12,7 +12,8 @@ import bcrypt from 'bcrypt';
 router.get('/', requireAuth(), async (req, res) => {
   try {
     const list = await db.select().from(customers).orderBy(asc(customers.name));
-    return res.json(list);
+    // Never expose stored password hashes to the browser or local offline cache.
+    return res.json(list.map(({ passwordHash, ...customer }) => customer));
   } catch (error: any) {
     return res.status(500).json({ error: error.message });
   }
@@ -35,7 +36,8 @@ router.post('/', requireAuth(), async (req, res) => {
       ...(passwordHash ? { passwordHash } : {}),
     };
     await db.insert(customers).values(newCustomer);
-    return res.json(newCustomer);
+    const { passwordHash: _passwordHash, ...safeCustomer } = newCustomer;
+    return res.json(safeCustomer);
   } catch (error: any) {
     return res.status(500).json({ error: error.message });
   }

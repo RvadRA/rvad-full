@@ -153,10 +153,12 @@ export interface SecurityAuditLog {
 
 export interface SyncTask {
   id: string;
-  type: 'SALE_TRANSACTION' | 'DEBT_PAYMENT' | 'STOCK_CORRECTION' | 'CUSTOMER_UPDATE';
+  type: 'SALE_TRANSACTION' | 'DEBT_PAYMENT' | 'STOCK_CORRECTION' | 'EXPENSE_CREATE' | 'EXPENSE_UPDATE' | 'EXPENSE_DELETE' | 'GOODS_RECEIPT' | 'CUSTOMER_CREATE' | 'CUSTOMER_UPDATE' | 'CUSTOMER_DELETE' | 'SUPPLIER_CREATE' | 'SUPPLIER_UPDATE' | 'SUPPLIER_DELETE' | 'CATEGORY_CREATE' | 'CATEGORY_UPDATE' | 'CATEGORY_DELETE' | 'PRODUCT_CREATE' | 'PRODUCT_UPDATE';
   payload: any;
   timestamp: string;
   status: 'PENDING' | 'RESOLVED' | 'CONFLICT';
+  attempts?: number;
+  lastError?: string;
 }
 
 export interface BusinessExpense {

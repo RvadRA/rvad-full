@@ -41,8 +41,33 @@ router.post('/', requireAuth(), async (req, res) => {
       timestamp,
     };
     
-    await db.insert(businessExpenses).values(newExpense);
-    return res.json(newExpense);
+    const inserted = await db.insert(businessExpenses).values(newExpense)
+      .onConflictDoNothing({ target: businessExpenses.id })
+      .returning();
+    if (inserted.length > 0) return res.json(inserted[0]);
+    const existing = await db.select().from(businessExpenses).where(eq(businessExpenses.id, id));
+    if (existing.length === 0) return res.status(409).json({ error: 'Expense ID conflict.' });
+    return res.json(existing[0]);
+  } catch (error: any) {
+    return res.status(500).json({ error: error.message });
+  }
+});
+
+router.put('/:id', requireAuth([UserRole.OWNER, UserRole.ADMIN]), async (req, res) => {
+  const { id } = req.params;
+  const { category, amount, date, notes } = req.body;
+  if (!category || !Number.isSafeInteger(amount) || amount <= 0 || !date) {
+    return res.status(400).json({ error: 'A category, positive whole-number amount and date are required.' });
+  }
+  try {
+    const updated = await db.update(businessExpenses).set({
+      category,
+      amount,
+      date,
+      notes: notes ?? null,
+    }).where(eq(businessExpenses.id, id)).returning();
+    if (updated.length === 0) return res.status(404).json({ error: 'Expense not found.' });
+    return res.json(updated[0]);
   } catch (error: any) {
     return res.status(500).json({ error: error.message });
   }

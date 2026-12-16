@@ -6,7 +6,7 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { QueryClient, QueryClientProvider, useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api, apiTokenManager } from './utils/api';
-import { getOfflineRecord, putOfflineRecord, enqueueOfflineTask, getOfflineQueue, removeOfflineTask } from './utils/offlineStorage';
+import { getOfflineRecord, putOfflineRecord, enqueueOfflineTask, getOfflineQueue, updateOfflineTask, removeOfflineTask } from './utils/offlineStorage';
 import {
   UserRole,
   Product,
@@ -1018,12 +1018,27 @@ function AppContent() {
       const res = await api.sync.sessionSync(syncQueue);
       if (res.ok) {
         const results = Array.isArray(res.tasksResults) ? res.tasksResults : [];
+        const resultsById = new Map(results.map((item: any) => [item.taskId, item]));
         const resolvedIds = new Set(results.filter((item: any) => item.status === 'RESOLVED').map((item: any) => item.taskId));
         const unresolved = syncQueue.filter(task => !resolvedIds.has(task.id));
+        const persistedTasks = await getOfflineQueue();
+        const attemptsById = new Map(persistedTasks.map(task => [task.id, task.attempts]));
         await Promise.all(Array.from(resolvedIds).map(id => removeOfflineTask(id)));
-        setSyncQueue(unresolved);
+        const updatedUnresolved = await Promise.all(unresolved.map(async task => {
+          const result: any = resultsById.get(task.id);
+          const status = result?.status === 'CONFLICT' ? 'CONFLICT' : 'PENDING';
+          await updateOfflineTask({
+            ...task,
+            createdAt: task.timestamp,
+            status,
+            attempts: (attemptsById.get(task.id) || 0) + 1,
+            ...(result?.error ? { lastError: String(result.error) } : {}),
+          });
+          return { ...task, status } as SyncTask;
+        }));
+        setSyncQueue(updatedUnresolved);
         setIsSyncing(false);
-        const failedCount = unresolved.length;
+        const failedCount = updatedUnresolved.length;
         setSyncLogs(prev => [
           ...prev,
           `Синхронизация завершена: подтверждено сервером ${resolvedIds.size} задач.`,
@@ -1038,10 +1053,12 @@ function AppContent() {
     }
   };
 
-  const handleClearQueue = () => {
+  const handleClearQueue = async () => {
     if (window.confirm('Внимание! Вы хотите безвозвратно стереть офлайн-очередь?')) {
+      const tasks = await getOfflineQueue();
+      await Promise.all(tasks.map(task => removeOfflineTask(task.id)));
       setSyncQueue([]);
-      setSyncLogs(prev => [...prev, '⚠️ Локальная очередь очищена.']);
+      setSyncLogs(prev => [...prev, '⚠️ Локальная очередь очищена на устройстве.']);
     }
   };
 

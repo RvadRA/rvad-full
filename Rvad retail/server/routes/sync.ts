@@ -411,7 +411,16 @@ router.post('/session/sync', requireAuth(), async (req, res) => {
               if (!product?.id || !product.name || !product.barcode || !Number.isSafeInteger(product.stock) || product.stock < 0) {
                 throw new Error('INVALID_PRODUCT_CREATE_PAYLOAD');
               }
-              await tx.insert(products).values(product).onConflictDoNothing({ target: products.id });
+              await tx.insert(products).values({
+                ...product,
+                imageUrl: product.imageUrl ?? null,
+                priceWholesale: product.priceWholesale ?? null,
+                supplierId: product.supplierId || null,
+                responsibleEmployeeId: product.responsibleEmployeeId || null,
+                originalPriceSell: product.originalPriceSell ?? null,
+                isPromo: product.isPromo ?? false,
+                promoLabel: product.promoLabel ?? null,
+              }).onConflictDoNothing({ target: products.id });
               await tx.update(syncTasks).set({ status: 'RESOLVED' }).where(eq(syncTasks.id, taskId));
               return { taskId, status: 'RESOLVED' };
 
@@ -431,7 +440,7 @@ router.post('/session/sync', requireAuth(), async (req, res) => {
                 priceWholesale: product.priceWholesale ?? null,
                 minStock: product.minStock,
                 unit: product.unit,
-                supplierId: product.supplierId ?? null,
+                supplierId: product.supplierId || null,
                 responsibleEmployeeId: product.responsibleEmployeeId ?? null,
                 originalPriceSell: product.originalPriceSell ?? null,
                 isPromo: product.isPromo ?? false,

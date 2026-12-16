@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { db } from '../db/connection';
-import { syncTasks, saleTransactions, products, customers, stockCorrectionLogs, securityAuditLogs, debtPayments, employees, businessExpenses, suppliers } from '../db/schema';
-import { eq } from 'drizzle-orm';
+import { syncTasks, saleTransactions, products, customers, stockCorrectionLogs, securityAuditLogs, debtPayments, employees, businessExpenses, suppliers, categories } from '../db/schema';
+import { eq, sql } from 'drizzle-orm';
 import { requireAuth } from '../middleware/requireAuth';
 import { UserRole } from '../../src/types';
 
@@ -121,21 +121,24 @@ router.post('/session/sync', requireAuth(), async (req, res) => {
 
             } else if (task.type === 'DEBT_PAYMENT') {
               const payment = task.payload;
-              const cust = await tx.select().from(customers).where(eq(customers.id, payment.customerId));
-              if (cust.length > 0) {
-                await tx.update(customers)
-                  .set({ debt: Math.max(0, cust[0].debt - payment.amount) })
-                  .where(eq(customers.id, payment.customerId));
+              if (!payment?.id || !payment.customerId || !Number.isSafeInteger(payment.amount) || payment.amount <= 0) {
+                throw new Error('INVALID_DEBT_PAYMENT_PAYLOAD');
               }
-
-              await tx.insert(debtPayments).values({
+              const cust = await tx.select().from(customers).where(eq(customers.id, payment.customerId));
+              if (cust.length === 0) throw new Error('CUSTOMER_NOT_FOUND');
+              // Insert first with a unique payment ID. Only the transaction that inserts it may reduce debt.
+              const inserted = await tx.insert(debtPayments).values({
                 ...payment,
                 timestamp: new Date(payment.timestamp),
                 synced: true,
-              });
-
+              }).onConflictDoNothing({ target: debtPayments.id }).returning({ id: debtPayments.id });
+              if (inserted.length > 0) {
+                await tx.update(customers)
+                  .set({ debt: sql`GREATEST(${customers.debt} - ${payment.amount}, 0)` })
+                  .where(eq(customers.id, payment.customerId));
+              }
               await tx.update(syncTasks).set({ status: 'RESOLVED' }).where(eq(syncTasks.id, taskId));
-              return { taskId, status: 'RESOLVED' };
+              return { taskId, status: 'RESOLVED', duplicate: inserted.length === 0 };
 
             } else if (task.type === 'STOCK_CORRECTION') {
               const corr = task.payload;
@@ -280,6 +283,32 @@ router.post('/session/sync', requireAuth(), async (req, res) => {
               const id = task.payload?.id;
               if (!id) throw new Error('INVALID_SUPPLIER_DELETE_PAYLOAD');
               await tx.delete(suppliers).where(eq(suppliers.id, id));
+              await tx.update(syncTasks).set({ status: 'RESOLVED' }).where(eq(syncTasks.id, taskId));
+              return { taskId, status: 'RESOLVED' };
+
+            } else if (task.type === 'CATEGORY_CREATE') {
+              const category = task.payload;
+              if (!category?.id || !category.name?.trim()) throw new Error('INVALID_CATEGORY_PAYLOAD');
+              await tx.insert(categories).values({
+                id: category.id, name: category.name.trim(), skuPrefix: category.skuPrefix ?? null,
+              }).onConflictDoNothing({ target: categories.id });
+              await tx.update(syncTasks).set({ status: 'RESOLVED' }).where(eq(syncTasks.id, taskId));
+              return { taskId, status: 'RESOLVED' };
+
+            } else if (task.type === 'CATEGORY_UPDATE') {
+              const category = task.payload;
+              if (!category?.id || !category.name?.trim()) throw new Error('INVALID_CATEGORY_UPDATE_PAYLOAD');
+              const updated = await tx.update(categories).set({
+                name: category.name.trim(), skuPrefix: category.skuPrefix ?? null,
+              }).where(eq(categories.id, category.id)).returning({ id: categories.id });
+              if (updated.length === 0) throw new Error('CATEGORY_NOT_FOUND');
+              await tx.update(syncTasks).set({ status: 'RESOLVED' }).where(eq(syncTasks.id, taskId));
+              return { taskId, status: 'RESOLVED' };
+
+            } else if (task.type === 'CATEGORY_DELETE') {
+              const id = task.payload?.id;
+              if (!id) throw new Error('INVALID_CATEGORY_DELETE_PAYLOAD');
+              await tx.delete(categories).where(eq(categories.id, id));
               await tx.update(syncTasks).set({ status: 'RESOLVED' }).where(eq(syncTasks.id, taskId));
               return { taskId, status: 'RESOLVED' };
 

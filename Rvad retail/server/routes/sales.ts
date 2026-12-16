@@ -40,6 +40,7 @@ router.post('/', requireAuth([UserRole.OWNER, UserRole.ADMIN, UserRole.CASHIER])
   const moneyFields = [totalPriceBuy, totalBeforeDiscount, totalDiscount, finalPrice, paidCash ?? 0, paidCard ?? 0, paidDebt ?? 0];
   if (!Array.isArray(items) || items.length === 0 ||
       !['CASH', 'CARD', 'DEBT', 'SPLIT'].includes(paymentMethod) ||
+      (paymentMethod === 'DEBT' && !customerId) ||
       moneyFields.some(value => !Number.isSafeInteger(value) || value < 0) ||
       items.some((item: any) =>
         !item?.productId ||

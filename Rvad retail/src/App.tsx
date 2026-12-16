@@ -1060,15 +1060,32 @@ function AppContent() {
     date: string,
     notes?: string
   ) => {
-    await api.expenses.delete(id);
-    await api.expenses.create({ category, amount, date, notes });
-    queryClient.invalidateQueries({ queryKey: ['expenses'] });
+    const cached = queryClient.getQueryData<BusinessExpense[]>(['expenses']) || expenses;
+    const existing = cached.find(item => item.id === id);
+    if (!existing) throw new Error('Расход не найден в локальном списке.');
+    const updatedExpense: BusinessExpense = { ...existing, category, amount, date, notes };
+    if (!isOnline) {
+      await createOfflineSyncTask('EXPENSE_UPDATE', updatedExpense, new Date().toISOString());
+    } else {
+      await api.expenses.delete(id);
+      await api.expenses.create(updatedExpense);
+    }
+    const updated = cached.map(item => item.id === id ? updatedExpense : item);
+    await putOfflineRecord('expenses', updated);
+    queryClient.setQueryData(['expenses'], updated);
     queryClient.invalidateQueries({ queryKey: ['auditLogs'] });
   };
 
   const handleDeleteExpense = async (id: string) => {
-    await api.expenses.delete(id);
-    queryClient.invalidateQueries({ queryKey: ['expenses'] });
+    const cached = queryClient.getQueryData<BusinessExpense[]>(['expenses']) || expenses;
+    if (!isOnline) {
+      await createOfflineSyncTask('EXPENSE_DELETE', { id }, new Date().toISOString());
+    } else {
+      await api.expenses.delete(id);
+    }
+    const updated = cached.filter(item => item.id !== id);
+    await putOfflineRecord('expenses', updated);
+    queryClient.setQueryData(['expenses'], updated);
     queryClient.invalidateQueries({ queryKey: ['auditLogs'] });
   };
 

@@ -928,7 +928,11 @@ function AppContent() {
         queryClient.invalidateQueries({ queryKey: ['auditLogs'] });
         return product;
       } catch (error: any) {
-        if (error?.status && error.status < 500) throw error;
+        if (error?.status && error.status < 500) {
+          await putOfflineRecord('products', current);
+          queryClient.setQueryData(['products'], current);
+          throw error;
+        }
         // Keep the user's completed form data durable even if the device reports online
         // while the API itself is unreachable. The server will validate it on retry.
         console.warn('Product create deferred to offline sync:', error);
@@ -954,7 +958,11 @@ function AppContent() {
         queryClient.invalidateQueries({ queryKey: ['auditLogs'] });
         return;
       } catch (error: any) {
-        if (error?.status && error.status < 500) throw error;
+        if (error?.status && error.status < 500) {
+          await putOfflineRecord('products', current);
+          queryClient.setQueryData(['products'], current);
+          throw error;
+        }
         // A connected network does not guarantee API reachability; retain the edit locally.
         console.warn('Product update deferred to offline sync:', error);
       }
@@ -1042,14 +1050,19 @@ function AppContent() {
 
   const handleAddCustomer = async (custData: Omit<Customer, 'id' | 'debt'>) => {
     const customer: Customer = { ...custData, id: makeLocalId('cust'), debt: 0 };
-    const next = [...(queryClient.getQueryData<Customer[]>(['customers']) || customers), customer];
+    const current = queryClient.getQueryData<Customer[]>(['customers']) || customers;
+    const next = [...current, customer];
     await putOfflineRecord('customers', next);
     queryClient.setQueryData(['customers'], next);
     try {
       if (!isOnline) throw new Error('OFFLINE');
       await api.customers.create(customer);
     } catch (error: any) {
-      if (error?.status && error.status < 500) throw error;
+      if (error?.status && error.status < 500) {
+        await putOfflineRecord('customers', current);
+        queryClient.setQueryData(['customers'], current);
+        throw error;
+      }
       await createOfflineSyncTask('CUSTOMER_CREATE', customer);
     }
     queryClient.invalidateQueries({ queryKey: ['auditLogs'] });
@@ -1074,7 +1087,11 @@ function AppContent() {
       if (!isOnline) throw new Error('OFFLINE');
       await api.customers.update(updatedCustomer.id, patch);
     } catch (error: any) {
-      if (error?.status && error.status < 500) throw error;
+      if (error?.status && error.status < 500) {
+        await putOfflineRecord('customers', current);
+        queryClient.setQueryData(['customers'], current);
+        throw error;
+      }
       await createOfflineSyncTask('CUSTOMER_UPDATE', patch);
     }
   };
@@ -1088,7 +1105,11 @@ function AppContent() {
       if (!isOnline) throw new Error('OFFLINE');
       await api.customers.delete(id);
     } catch (error: any) {
-      if (error?.status && error.status < 500) throw error;
+      if (error?.status && error.status < 500) {
+        await putOfflineRecord('customers', current);
+        queryClient.setQueryData(['customers'], current);
+        throw error;
+      }
       await createOfflineSyncTask('CUSTOMER_DELETE', { id });
     }
     queryClient.invalidateQueries({ queryKey: ['auditLogs'] });
@@ -1096,14 +1117,19 @@ function AppContent() {
 
   const handleAddSupplier = async (supData: Omit<Supplier, 'id' | 'debt'>) => {
     const supplier: Supplier = { ...supData, id: makeLocalId('sup'), debt: 0 };
-    const next = [...(queryClient.getQueryData<Supplier[]>(['suppliers']) || suppliers), supplier];
+    const current = queryClient.getQueryData<Supplier[]>(['suppliers']) || suppliers;
+    const next = [...current, supplier];
     await putOfflineRecord('suppliers', next);
     queryClient.setQueryData(['suppliers'], next);
     try {
       if (!isOnline) throw new Error('OFFLINE');
       await api.suppliers.create(supplier);
     } catch (error: any) {
-      if (error?.status && error.status < 500) throw error;
+      if (error?.status && error.status < 500) {
+        await putOfflineRecord('suppliers', current);
+        queryClient.setQueryData(['suppliers'], current);
+        throw error;
+      }
       await createOfflineSyncTask('SUPPLIER_CREATE', supplier);
     }
     queryClient.invalidateQueries({ queryKey: ['auditLogs'] });
@@ -1125,7 +1151,11 @@ function AppContent() {
       if (!isOnline) throw new Error('OFFLINE');
       await api.suppliers.update(updatedSupplier.id, patch);
     } catch (error: any) {
-      if (error?.status && error.status < 500) throw error;
+      if (error?.status && error.status < 500) {
+        await putOfflineRecord('suppliers', current);
+        queryClient.setQueryData(['suppliers'], current);
+        throw error;
+      }
       await createOfflineSyncTask('SUPPLIER_UPDATE', patch);
     }
   };
@@ -1139,7 +1169,11 @@ function AppContent() {
       if (!isOnline) throw new Error('OFFLINE');
       await api.suppliers.delete(id);
     } catch (error: any) {
-      if (error?.status && error.status < 500) throw error;
+      if (error?.status && error.status < 500) {
+        await putOfflineRecord('suppliers', current);
+        queryClient.setQueryData(['suppliers'], current);
+        throw error;
+      }
       await createOfflineSyncTask('SUPPLIER_DELETE', { id });
     }
     queryClient.invalidateQueries({ queryKey: ['auditLogs'] });
@@ -1191,7 +1225,11 @@ function AppContent() {
       if (!isOnline) throw new Error('OFFLINE');
       await api.categories.update(id, { name: trimmed, skuPrefix: finalPrefix });
     } catch (error: any) {
-      if (error?.status && error.status < 500) throw error;
+      if (error?.status && error.status < 500) {
+        await putOfflineRecord('categories', current);
+        queryClient.setQueryData(['categories'], current);
+        throw error;
+      }
       await createOfflineSyncTask('CATEGORY_UPDATE', patch);
     }
     queryClient.invalidateQueries({ queryKey: ['products'] });
@@ -1207,7 +1245,11 @@ function AppContent() {
       if (!isOnline) throw new Error('OFFLINE');
       await api.categories.delete(id);
     } catch (error: any) {
-      if (error?.status && error.status < 500) throw error;
+      if (error?.status && error.status < 500) {
+        await putOfflineRecord('categories', current);
+        queryClient.setQueryData(['categories'], current);
+        throw error;
+      }
       await createOfflineSyncTask('CATEGORY_DELETE', { id });
     }
     queryClient.invalidateQueries({ queryKey: ['products'] });

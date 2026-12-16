@@ -184,9 +184,19 @@ router.post('/session/sync', requireAuth(), async (req, res) => {
                 synced: true,
               }).onConflictDoNothing({ target: debtPayments.id }).returning({ id: debtPayments.id });
               if (inserted.length > 0) {
-                await tx.update(customers)
+                const updatedCustomer = await tx.update(customers)
                   .set({ debt: sql`GREATEST(${customers.debt} - ${payment.amount}, 0)` })
-                  .where(eq(customers.id, payment.customerId));
+                  .where(eq(customers.id, payment.customerId))
+                  .returning({ debt: customers.debt });
+                await tx.insert(securityAuditLogs).values({
+                  id: `aud-offline-payment-${payment.id}`,
+                  timestamp: new Date(payment.timestamp),
+                  role,
+                  userName: payment.customerName || 'Offline Customer',
+                  action: 'Офлайн-погашение долга синхронизировано',
+                  details: `Синхронизировано погашение долга на ${payment.amount}. Остаток долга: ${updatedCustomer[0]?.debt ?? 'неизвестен'}.`,
+                  severity: 'INFO',
+                });
               }
               await tx.update(syncTasks).set({ status: 'RESOLVED' }).where(eq(syncTasks.id, taskId));
               return { taskId, status: 'RESOLVED', duplicate: inserted.length === 0 };

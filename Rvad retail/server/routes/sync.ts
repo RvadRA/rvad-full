@@ -201,6 +201,29 @@ router.post('/session/sync', requireAuth(), async (req, res) => {
               await tx.update(syncTasks).set({ status: 'RESOLVED' }).where(eq(syncTasks.id, taskId));
               return { taskId, status: 'RESOLVED' };
 
+            } else if (task.type === 'EXPENSE_UPDATE') {
+              const expense = task.payload;
+              if (!expense?.id || !expense.category || !Number.isFinite(expense.amount) || expense.amount <= 0 || !expense.date) {
+                throw new Error('INVALID_EXPENSE_UPDATE_PAYLOAD');
+              }
+              const existingExpense = await tx.select().from(businessExpenses).where(eq(businessExpenses.id, expense.id));
+              if (existingExpense.length === 0) throw new Error('EXPENSE_NOT_FOUND');
+              await tx.update(businessExpenses).set({
+                category: expense.category,
+                amount: expense.amount,
+                date: expense.date,
+                notes: expense.notes ?? null,
+              }).where(eq(businessExpenses.id, expense.id));
+              await tx.update(syncTasks).set({ status: 'RESOLVED' }).where(eq(syncTasks.id, taskId));
+              return { taskId, status: 'RESOLVED' };
+
+            } else if (task.type === 'EXPENSE_DELETE') {
+              const expenseId = task.payload?.id;
+              if (!expenseId) throw new Error('INVALID_EXPENSE_DELETE_PAYLOAD');
+              await tx.delete(businessExpenses).where(eq(businessExpenses.id, expenseId));
+              await tx.update(syncTasks).set({ status: 'RESOLVED' }).where(eq(syncTasks.id, taskId));
+              return { taskId, status: 'RESOLVED' };
+
             } else if (task.type === 'CUSTOMER_UPDATE') {
               const cust = task.payload;
               await tx.update(customers).set(cust).where(eq(customers.id, cust.id));

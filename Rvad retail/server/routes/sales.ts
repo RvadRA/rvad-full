@@ -37,10 +37,17 @@ router.post('/', requireAuth([UserRole.OWNER, UserRole.ADMIN, UserRole.CASHIER])
   } = req.body;
 
   const saleId = id || `sale-${Math.floor(10000 + Math.random() * 90000)}`;
+  const moneyFields = [totalPriceBuy, totalBeforeDiscount, totalDiscount, finalPrice, paidCash ?? 0, paidCard ?? 0, paidDebt ?? 0];
   if (!Array.isArray(items) || items.length === 0 ||
       !['CASH', 'CARD', 'DEBT', 'SPLIT'].includes(paymentMethod) ||
-      !Number.isSafeInteger(finalPrice) || finalPrice < 0 ||
-      items.some((item: any) => !item?.productId || !Number.isSafeInteger(item.quantity) || item.quantity <= 0)) {
+      moneyFields.some(value => !Number.isSafeInteger(value) || value < 0) ||
+      items.some((item: any) =>
+        !item?.productId ||
+        !Number.isSafeInteger(item.quantity) || item.quantity <= 0 ||
+        !Number.isSafeInteger(item.priceBuy) || item.priceBuy < 0 ||
+        !Number.isSafeInteger(item.priceSell) || item.priceSell < 0 ||
+        !Number.isFinite(item.discountPercent) || item.discountPercent < 0 || item.discountPercent > 100
+      )) {
     return res.status(400).json({ error: 'INVALID_SALE_PAYLOAD' });
   }
 

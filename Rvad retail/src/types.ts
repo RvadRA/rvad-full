@@ -157,6 +157,8 @@ export interface SyncTask {
   payload: any;
   timestamp: string;
   status: 'PENDING' | 'RESOLVED' | 'CONFLICT';
+  attempts?: number;
+  lastError?: string;
 }
 
 export interface BusinessExpense {

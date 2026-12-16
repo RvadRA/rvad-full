@@ -56,12 +56,22 @@ function openDatabase(): Promise<IDBDatabase> {
         notifications.createIndex('createdAt', 'createdAt', { unique: false });
       }
     };
-    request.onsuccess = () => resolve(request.result);
+    request.onsuccess = () => {
+      const db = request.result;
+      db.onversionchange = () => {
+        db.close();
+        dbPromise = null;
+      };
+      resolve(db);
+    };
     request.onerror = () => {
       dbPromise = null;
       reject(request.error || new Error('Не удалось открыть локальную базу RetailOS.'));
     };
-    request.onblocked = () => reject(new Error('Обновление локальной базы заблокировано другой вкладкой.'));
+    request.onblocked = () => {
+      dbPromise = null;
+      reject(new Error('Обновление локальной базы заблокировано другой вкладкой.'));
+    };
   });
   return dbPromise;
 }
@@ -97,7 +107,12 @@ export async function enqueueOfflineTask<T>(task: OfflineQueueRecord<T>): Promis
 
 export async function getOfflineQueue(): Promise<OfflineQueueRecord[]> {
   const db = await openDatabase();
-  return requestResult(db.transaction(STORES.queue, 'readonly').objectStore(STORES.queue).getAll());
+  const tasks = await requestResult<OfflineQueueRecord[]>(
+    db.transaction(STORES.queue, 'readonly').objectStore(STORES.queue).getAll()
+  );
+  // IndexedDB getAll() is ordered by primary key, not enqueue time. Explicitly
+  // sort by creation time so tasks replay in FIFO order after an app restart.
+  return tasks.sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
 }
 
 export async function updateOfflineTask(task: OfflineQueueRecord): Promise<void> {

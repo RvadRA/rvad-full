@@ -20,9 +20,12 @@ router.get('/pending', requireAuth(), async (req, res) => {
 // POST resolve a task manually
 router.post('/resolve/:id', requireAuth([UserRole.OWNER, UserRole.ADMIN]), async (req, res) => {
   const { id } = req.params;
-  const { status } = req.body; // 'RESOLVED' or 'CONFLICT'
+  const { status } = req.body;
+  if (status !== 'CONFLICT') {
+    return res.status(400).json({ error: 'Tasks can only be marked as CONFLICT manually. RESOLVED requires server-confirmed execution.' });
+  }
   try {
-    await db.update(syncTasks).set({ status }).where(eq(syncTasks.id, id));
+    await db.update(syncTasks).set({ status: 'CONFLICT' }).where(eq(syncTasks.id, id));
     return res.json({ success: true });
   } catch (error: any) {
     return res.status(500).json({ error: error.message });

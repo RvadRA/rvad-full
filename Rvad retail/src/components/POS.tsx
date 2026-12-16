@@ -744,19 +744,19 @@ export default function POS({ products, customers, sales, isOnline, onAddTransac
   );
 
   // Cart math
-  const totalBeforeDiscount = cart.reduce((sum, item) => sum + ((item.customPrice ?? item.product.priceSell) * item.quantity), 0);
+  const totalBeforeDiscount = cart.reduce((sum, item) => sum + (Math.round(item.customPrice ?? item.product.priceSell) * item.quantity), 0);
 
   // Apply both client personal discount level (if set) and any temporary item level discounts
   const clientDiscountPercent = selectedCustomer ? selectedCustomer.discountPercent : 0;
 
   const totalDiscount = cart.reduce((sum, item) => {
-    const currentPrice = item.customPrice ?? item.product.priceSell;
+    const currentPrice = Math.round(item.customPrice ?? item.product.priceSell);
     const itemDiscount = (currentPrice * item.quantity) * (item.discountPercent / 100);
     const customerBonusDiscount = ((currentPrice * item.quantity) - itemDiscount) * (clientDiscountPercent / 100);
     return sum + itemDiscount + customerBonusDiscount;
   }, 0);
 
-  const finalPrice = Math.max(0, Math.round(totalBeforeDiscount - totalDiscount));
+  const finalPrice = Math.max(0, totalBeforeDiscount - Math.round(totalDiscount));
 
   // Auto layout split cash / card on method updates
   useEffect(() => {

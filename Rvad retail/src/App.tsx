@@ -1598,8 +1598,16 @@ function AppContent() {
       return (
         <OwnerSetup
           setupConfigured={ownerSetupStatus.setupConfigured}
-          onComplete={(result) => {
+          onComplete={async (result) => {
             apiTokenManager.setToken(result.token);
+            // The first owner setup is also an authenticated session and must
+            // survive an offline restart just like a regular employee login.
+            try {
+              await putOfflineRecord('retail_current_employee', result.employee);
+              await putOfflineRecord('employees', [result.employee]);
+            } catch (error) {
+              console.warn('Не удалось сохранить профиль владельца для офлайн-восстановления:', error);
+            }
             setJwtToken(result.token);
             setCurrentUserId(result.employee.id);
             queryClient.invalidateQueries();

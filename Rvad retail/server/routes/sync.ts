@@ -153,39 +153,57 @@ router.post('/session/sync', requireAuth(), async (req, res) => {
 
             } else if (task.type === 'STOCK_CORRECTION') {
               const corr = task.payload;
-              if (!corr?.id || !corr.productId || !Number.isFinite(corr.newStock) || corr.newStock < 0) {
+              if (!corr?.id || !corr.productId || !Number.isSafeInteger(corr.oldStock) || !Number.isSafeInteger(corr.newStock) || corr.newStock < 0) {
                 throw new Error('INVALID_STOCK_CORRECTION_PAYLOAD');
               }
-              const prod = await tx.select().from(products).where(eq(products.id, corr.productId));
-              if (prod.length === 0) throw new Error('PRODUCT_NOT_FOUND');
               const existingLog = await tx.select().from(stockCorrectionLogs).where(eq(stockCorrectionLogs.id, corr.id));
               if (existingLog.length === 0) {
-                await tx.update(products).set({ stock: corr.newStock }).where(eq(products.id, corr.productId));
+                const updated = await tx.update(products)
+                  .set({ stock: corr.newStock })
+                  .where(sql`${products.id} = ${corr.productId} AND ${products.stock} = ${corr.oldStock}`)
+                  .returning({ id: products.id, name: products.name });
+                if (updated.length === 0) {
+                  const current = await tx.select({ stock: products.stock }).from(products).where(eq(products.id, corr.productId));
+                  if (current.length === 0) throw new Error('PRODUCT_NOT_FOUND');
+                  throw new Error('CONFLICT_STOCK_CHANGED');
+                }
                 await tx.insert(stockCorrectionLogs).values({
                   ...corr,
+                  productName: updated[0].name,
                   timestamp: new Date(corr.timestamp),
                 });
               }
 
               await tx.update(syncTasks).set({ status: 'RESOLVED' }).where(eq(syncTasks.id, taskId));
               return { taskId, status: 'RESOLVED' };
-
             } else if (task.type === 'GOODS_RECEIPT') {
               const receipt = task.payload;
               const corr = receipt?.correction;
-              if (!corr?.id || !corr.productId || !Number.isFinite(corr.newStock) || corr.newStock < 0 || !receipt.supplierId || !Number.isFinite(receipt.debtIncrease) || receipt.debtIncrease < 0) {
+              const quantity = corr?.newStock - corr?.oldStock;
+              if (!corr?.id || !corr.productId || !Number.isSafeInteger(corr.oldStock) || !Number.isSafeInteger(corr.newStock) || !Number.isSafeInteger(quantity) || quantity <= 0 || !receipt.supplierId || !Number.isSafeInteger(receipt.debtIncrease) || receipt.debtIncrease < 0) {
                 throw new Error('INVALID_GOODS_RECEIPT_PAYLOAD');
               }
-              const product = await tx.select().from(products).where(eq(products.id, corr.productId));
-              if (product.length === 0) throw new Error('PRODUCT_NOT_FOUND');
-              const supplier = await tx.select().from(suppliers).where(eq(suppliers.id, receipt.supplierId));
+              const supplier = await tx.select({ id: suppliers.id }).from(suppliers).where(eq(suppliers.id, receipt.supplierId));
               if (supplier.length === 0) throw new Error('SUPPLIER_NOT_FOUND');
               const existingLog = await tx.select().from(stockCorrectionLogs).where(eq(stockCorrectionLogs.id, corr.id));
               if (existingLog.length === 0) {
-                await tx.update(products).set({ stock: corr.newStock }).where(eq(products.id, corr.productId));
-                await tx.insert(stockCorrectionLogs).values({ ...corr, timestamp: new Date(corr.timestamp) });
+                // A receipt is a quantity increment, not a stale absolute stock snapshot.
+                const updated = await tx.update(products)
+                  .set({ stock: sql`${products.stock} + ${quantity}` })
+                  .where(eq(products.id, corr.productId))
+                  .returning({ stock: products.stock, name: products.name });
+                if (updated.length === 0) throw new Error('PRODUCT_NOT_FOUND');
+                await tx.insert(stockCorrectionLogs).values({
+                  ...corr,
+                  oldStock: updated[0].stock - quantity,
+                  newStock: updated[0].stock,
+                  productName: updated[0].name,
+                  timestamp: new Date(corr.timestamp),
+                });
                 if (receipt.debtIncrease > 0) {
-                  await tx.update(suppliers).set({ debt: sql`${suppliers.debt} + ${receipt.debtIncrease}` }).where(eq(suppliers.id, receipt.supplierId));
+                  await tx.update(suppliers)
+                    .set({ debt: sql`${suppliers.debt} + ${receipt.debtIncrease}` })
+                    .where(eq(suppliers.id, receipt.supplierId));
                 }
               }
               if (receipt.expense?.id) {
@@ -323,32 +341,38 @@ router.post('/session/sync', requireAuth(), async (req, res) => {
               await tx.update(syncTasks).set({ status: 'RESOLVED' }).where(eq(syncTasks.id, taskId));
               return { taskId, status: 'RESOLVED' };
 
-            } else if (task.type === 'PRODUCT_CREATE' || task.type === 'PRODUCT_UPDATE') {
+            } else if (task.type === 'PRODUCT_CREATE') {
               const product = task.payload;
-              if (!product || !product.id || !product.name || !product.barcode) {
-                throw new Error('INVALID_PRODUCT_PAYLOAD');
+              if (!product?.id || !product.name || !product.barcode || !Number.isSafeInteger(product.stock) || product.stock < 0) {
+                throw new Error('INVALID_PRODUCT_CREATE_PAYLOAD');
               }
-              await tx.insert(products).values(product).onConflictDoUpdate({
-                target: products.id,
-                set: {
-                  name: product.name,
-                  barcode: product.barcode,
-                  category: product.category,
-                  sku: product.sku,
-                  imageUrl: product.imageUrl ?? null,
-                  priceBuy: product.priceBuy,
-                  priceSell: product.priceSell,
-                  priceWholesale: product.priceWholesale ?? null,
-                  stock: product.stock,
-                  minStock: product.minStock,
-                  unit: product.unit,
-                  supplierId: product.supplierId ?? null,
-                  responsibleEmployeeId: product.responsibleEmployeeId ?? null,
-                  originalPriceSell: product.originalPriceSell ?? null,
-                  isPromo: product.isPromo ?? false,
-                  promoLabel: product.promoLabel ?? null,
-                }
-              });
+              await tx.insert(products).values(product).onConflictDoNothing({ target: products.id });
+              await tx.update(syncTasks).set({ status: 'RESOLVED' }).where(eq(syncTasks.id, taskId));
+              return { taskId, status: 'RESOLVED' };
+
+            } else if (task.type === 'PRODUCT_UPDATE') {
+              const product = task.payload;
+              if (!product?.id || !product.name || !product.barcode) {
+                throw new Error('INVALID_PRODUCT_UPDATE_PAYLOAD');
+              }
+              const updated = await tx.update(products).set({
+                name: product.name,
+                barcode: product.barcode,
+                category: product.category,
+                sku: product.sku,
+                imageUrl: product.imageUrl ?? null,
+                priceBuy: product.priceBuy,
+                priceSell: product.priceSell,
+                priceWholesale: product.priceWholesale ?? null,
+                minStock: product.minStock,
+                unit: product.unit,
+                supplierId: product.supplierId ?? null,
+                responsibleEmployeeId: product.responsibleEmployeeId ?? null,
+                originalPriceSell: product.originalPriceSell ?? null,
+                isPromo: product.isPromo ?? false,
+                promoLabel: product.promoLabel ?? null,
+              }).where(eq(products.id, product.id)).returning({ id: products.id });
+              if (updated.length === 0) throw new Error('PRODUCT_NOT_FOUND');
               await tx.update(syncTasks).set({ status: 'RESOLVED' }).where(eq(syncTasks.id, taskId));
               return { taskId, status: 'RESOLVED' };
             }

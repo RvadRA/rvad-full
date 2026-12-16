@@ -40,6 +40,12 @@ router.post('/', requireAuth([UserRole.OWNER, UserRole.ADMIN, UserRole.CASHIER])
     const saleId = id || `sale-${Math.floor(10000 + Math.random() * 90000)}`;
     const saleTimestamp = timestamp ? new Date(timestamp) : new Date();
 
+    // Idempotency: a retry with the same receipt ID must not charge debt or reduce stock again.
+    const existingSale = await db.select().from(saleTransactions).where(eq(saleTransactions.id, saleId));
+    if (existingSale.length > 0) {
+      return res.json(existingSale[0]);
+    }
+
     const resultTransaction = await db.transaction(async (tx) => {
       // 1. Process customer debt if payment is debt or split
       if (customerId && (paymentMethod === 'DEBT' || paidDebt > 0)) {
@@ -134,6 +140,14 @@ router.post('/', requireAuth([UserRole.OWNER, UserRole.ADMIN, UserRole.CASHIER])
 
     return res.json(resultTransaction);
   } catch (error: any) {
+    // A concurrent retry can pass the initial lookup; the primary key still protects
+    // the transaction, and this lookup returns the already committed receipt.
+    const committedSale = id
+      ? await db.select().from(saleTransactions).where(eq(saleTransactions.id, id)).catch(() => [])
+      : [];
+    if (committedSale.length > 0) {
+      return res.json(committedSale[0]);
+    }
     if (error.message === 'DEBT_LIMIT_EXCEEDED') {
       return res.status(400).json({ error: 'DEBT_LIMIT_EXCEEDED', description: 'Превышен лимит долга клиента.' });
     }

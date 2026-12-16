@@ -943,7 +943,9 @@ export default function POS({ products, customers, sales, isOnline, onAddTransac
         paidCash: newSale.paidCash,
         paidCard: newSale.paidCard,
         paidDebt: newSale.paidDebt,
-        customer: selectedCustomer
+        customerId: newSale.customerId,
+        customer: selectedCustomer,
+        synced: newSale.synced
       });
 
       // Reset checkout states

@@ -5,7 +5,7 @@
 
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { Product, CartItem, Customer, SaleTransaction } from '../types';
-import { Search, Camera, Plus, Minus, Trash2, CreditCard, Banknote, UserCheck, AlertCircle, Sparkles, Printer, QrCode, ClipboardList, Info, FileDown, Calendar, Clock, Receipt, Check, Package, Volume2, VolumeX, Megaphone, ChevronLeft, ChevronRight } from 'lucide-react';
+import { Search, Camera, Plus, Minus, Trash2, CreditCard, Banknote, UserCheck, AlertCircle, Sparkles, Printer, ClipboardList, Info, FileDown, Calendar, Clock, Receipt, Check, Package, Volume2, VolumeX, Megaphone, ChevronLeft, ChevronRight } from 'lucide-react';
 import BarcodeScanner from './BarcodeScanner';
 import html2canvas from 'html2canvas';
 import jsPDF from 'jspdf';

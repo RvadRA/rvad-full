@@ -105,6 +105,7 @@ router.post('/session/sync', requireAuth(), async (req, res) => {
                 ...sale,
                 timestamp: new Date(sale.timestamp),
                 synced: true,
+                status: 'delivered',
               }).onConflictDoNothing({ target: saleTransactions.id }).returning({ id: saleTransactions.id });
 
               if (insertedSale.length === 0) {
@@ -158,6 +159,15 @@ router.post('/session/sync', requireAuth(), async (req, res) => {
                 }
               }
 
+              await tx.insert(securityAuditLogs).values({
+                id: `aud-offline-sale-${sale.id}`,
+                timestamp: new Date(sale.timestamp),
+                role,
+                userName: sale.cashierName || 'Offline Cashier',
+                action: 'Офлайн-продажа синхронизирована',
+                details: `Синхронизирован чек #${sale.id.split('-').pop()?.toUpperCase() || sale.id.toUpperCase()} на сумму ${sale.finalPrice}.`,
+                severity: 'INFO',
+              });
               await tx.update(syncTasks).set({ status: 'RESOLVED' }).where(eq(syncTasks.id, taskId));
               return { taskId, status: 'RESOLVED', duplicate: false };
             } else if (task.type === 'DEBT_PAYMENT') {

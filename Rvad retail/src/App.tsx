@@ -221,7 +221,7 @@ function AppContent() {
 
   const { data: categories = [] } = useQuery<Category[]>({
     queryKey: ['categories'],
-    queryFn: () => api.categories.list(),
+    queryFn: async () => {\n      try {\n        const fresh = await api.categories.list();\n        await putOfflineRecord('categories', fresh);\n        return fresh;\n      } catch (error) {\n        const cached = await getOfflineRecord<Category[]>('categories');\n        if (cached) return cached;\n        throw error;\n      }\n    },
     enabled: !!currentUserId
   });
 
@@ -759,31 +759,34 @@ function AppContent() {
       synced: isOnline
     };
 
-    if (isOnline) {
-      await api.debtPayments.create({ ...newPayment });
-      queryClient.invalidateQueries({ queryKey: ['debtPayments'] });
-      queryClient.invalidateQueries({ queryKey: ['customers'] });
-      queryClient.invalidateQueries({ queryKey: ['auditLogs'] });
-    } else {
+    const persistOfflinePayment = async () => {
       const offlinePayment = { ...newPayment, synced: false };
       await createOfflineSyncTask('DEBT_PAYMENT', offlinePayment, timestamp);
-
       const currentPayments = queryClient.getQueryData<DebtPayment[]>(['debtPayments']) || debtPayments;
       const nextPayments = [...currentPayments.filter(item => item.id !== offlinePayment.id), offlinePayment];
       await putOfflineRecord('debtPayments', nextPayments);
       queryClient.setQueryData(['debtPayments'], nextPayments);
-
       const currentCustomers = queryClient.getQueryData<Customer[]>(['customers']) || customers;
       const nextCustomers = currentCustomers.map(customer => customer.id === customerId
         ? { ...customer, debt: Math.max(0, customer.debt - amount) }
         : customer);
       await putOfflineRecord('customers', nextCustomers);
       queryClient.setQueryData(['customers'], nextCustomers);
+      setSyncLogs(prev => [...prev, `[ОФЛАЙН] Погашение долга клиента '${customerName}' на ${amount} сохранено локально и ожидает синхронизации.`]);
+    };
 
-      setSyncLogs(prev => [
-        ...prev,
-        `[ОФЛАЙН] Внесено погашение долга от '${customerName}' на ${amount} руб. Платёж и очередь сохранены в IndexedDB.`
-      ]);
+    if (isOnline) {
+      try {
+        await api.debtPayments.create({ ...newPayment });
+        queryClient.invalidateQueries({ queryKey: ['debtPayments'] });
+        queryClient.invalidateQueries({ queryKey: ['customers'] });
+        queryClient.invalidateQueries({ queryKey: ['auditLogs'] });
+      } catch {
+        // Keep the original payment ID: the server may have committed before the connection failed.
+        await persistOfflinePayment();
+      }
+    } else {
+      await persistOfflinePayment();
     }
   };
 
@@ -1034,42 +1037,60 @@ function AppContent() {
   const handleInteractivelyAddCategory = (name: string, skuPrefix?: string): Category | null => {
     const trimmed = name.trim();
     if (!trimmed) return null;
-    if (categories.some(c => c.name.toLowerCase() === trimmed.toLowerCase())) {
+    const current = queryClient.getQueryData<Category[]>(['categories']) || categories;
+    if (current.some(c => c.name.toLowerCase() === trimmed.toLowerCase())) {
       alert('Ошибка: Категория с таким наименованием уже присутствует в базе!');
       return null;
     }
     const prefix = (skuPrefix || trimmed.slice(0, 2)).toUpperCase().replace(/[^A-ZА-Я0-9]/g, '') || 'CAT';
-
-    const tempId = `cat-${Math.floor(1000 + Math.random() * 9000)}`;
-    const newCat: Category = { id: tempId, name: trimmed, skuPrefix: prefix };
-
-    api.categories.create({ name: trimmed, skuPrefix: prefix }).then(() => {
-      queryClient.invalidateQueries({ queryKey: ['categories'] });
+    const newCat: Category = { id: makeLocalId('cat'), name: trimmed, skuPrefix: prefix };
+    const next = [...current, newCat];
+    queryClient.setQueryData(['categories'], next);
+    void (async () => {
+      await putOfflineRecord('categories', next);
+      try {
+        if (!isOnline) throw new Error('OFFLINE');
+        await api.categories.create(newCat);
+      } catch {
+        await createOfflineSyncTask('CATEGORY_CREATE', newCat);
+      }
       queryClient.invalidateQueries({ queryKey: ['auditLogs'] });
-    }).catch(err => {
-      console.error("Failed to add category asynchronously:", err);
-    });
-
+    })();
     return newCat;
   };
 
   const handleEditCategory = async (id: string, newName: string, newPrefix?: string) => {
-    const oldCat = categories.find(c => c.id === id);
+    const oldCat = (queryClient.getQueryData<Category[]>(['categories']) || categories).find(c => c.id === id);
     if (!oldCat) return;
     const trimmed = newName.trim();
     if (!trimmed) return;
-
     const finalPrefix = newPrefix ? newPrefix.trim().toUpperCase() : (oldCat.skuPrefix || trimmed.slice(0, 2).toUpperCase());
-    await api.categories.update(id, { name: trimmed, skuPrefix: finalPrefix });
-
-    queryClient.invalidateQueries({ queryKey: ['categories'] });
+    const patch = { id, name: trimmed, skuPrefix: finalPrefix };
+    const current = queryClient.getQueryData<Category[]>(['categories']) || categories;
+    const next = current.map(item => item.id === id ? { ...item, ...patch } : item);
+    await putOfflineRecord('categories', next);
+    queryClient.setQueryData(['categories'], next);
+    try {
+      if (!isOnline) throw new Error('OFFLINE');
+      await api.categories.update(id, { name: trimmed, skuPrefix: finalPrefix });
+    } catch {
+      await createOfflineSyncTask('CATEGORY_UPDATE', patch);
+    }
     queryClient.invalidateQueries({ queryKey: ['products'] });
     queryClient.invalidateQueries({ queryKey: ['auditLogs'] });
   };
 
   const handleDeleteCategory = async (id: string) => {
-    await api.categories.delete(id);
-    queryClient.invalidateQueries({ queryKey: ['categories'] });
+    const current = queryClient.getQueryData<Category[]>(['categories']) || categories;
+    const next = current.filter(item => item.id !== id);
+    await putOfflineRecord('categories', next);
+    queryClient.setQueryData(['categories'], next);
+    try {
+      if (!isOnline) throw new Error('OFFLINE');
+      await api.categories.delete(id);
+    } catch {
+      await createOfflineSyncTask('CATEGORY_DELETE', { id });
+    }
     queryClient.invalidateQueries({ queryKey: ['products'] });
     queryClient.invalidateQueries({ queryKey: ['auditLogs'] });
   };

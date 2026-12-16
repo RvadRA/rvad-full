@@ -321,8 +321,8 @@ export const api = {
         body: JSON.stringify({ status })
       });
     },
-    sessionSync(tasks: any[]): Promise<{ ok: boolean; customers: Customer[]; debtPayments: DebtPayment[] }> {
-      return apiRequest<{ ok: boolean; customers: Customer[]; debtPayments: DebtPayment[] }>('/api/session/sync', {
+    sessionSync(tasks: any[]): Promise<{ ok: boolean; tasksResults?: { taskId: string; status: 'RESOLVED' | 'CONFLICT' | 'PENDING'; duplicate?: boolean; error?: string }[]; customers: Customer[]; debtPayments: DebtPayment[] }> {
+      return apiRequest<{ ok: boolean; tasksResults?: { taskId: string; status: 'RESOLVED' | 'CONFLICT' | 'PENDING'; duplicate?: boolean; error?: string }[]; customers: Customer[]; debtPayments: DebtPayment[] }>('/api/session/sync', {
         method: 'POST',
         body: JSON.stringify({ tasks })
       });

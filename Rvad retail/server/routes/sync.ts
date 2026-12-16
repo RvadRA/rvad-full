@@ -46,10 +46,18 @@ router.post('/session/sync', requireAuth(), async (req, res) => {
       let blockedByConflict = false;
       for (const task of tasks) {
         const taskId = task.id || `task-${Math.floor(1000 + Math.random() * 9000)}`;
+        // A task already confirmed by the server stays resolved even if the device
+        // is now signed in with a different employee role or an earlier task conflicts.
+        const existingTask = await db.select().from(syncTasks).where(eq(syncTasks.id, taskId));
+        if (existingTask.length > 0 && existingTask[0].status === 'RESOLVED') {
+          results.push({ taskId, status: 'RESOLVED', duplicate: true });
+          continue;
+        }
         if (blockedByConflict) {
           results.push({ taskId, status: 'PENDING', error: 'BLOCKED_BY_PREVIOUS_CONFLICT' });
           continue;
         }
+
         const role = (req as any).user?.role as UserRole;
         const adminRoles = [UserRole.OWNER, UserRole.ADMIN];
         const salesRoles = [...adminRoles, UserRole.CASHIER];
@@ -64,13 +72,7 @@ router.post('/session/sync', requireAuth(), async (req, res) => {
           blockedByConflict = true;
           continue;
         }
-        
-        // Idempotency guard: a retry of an already resolved task must never apply it twice.
-        const existingTask = await db.select().from(syncTasks).where(eq(syncTasks.id, taskId));
-        if (existingTask.length > 0 && existingTask[0].status === 'RESOLVED') {
-          results.push({ taskId, status: 'RESOLVED', duplicate: true });
-          continue;
-        }
+
         if (existingTask.length === 0) {
           await db.insert(syncTasks).values({
             id: taskId,

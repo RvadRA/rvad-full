@@ -43,8 +43,13 @@ router.post('/session/sync', requireAuth(), async (req, res) => {
 
     const results: any[] = [];
     if (tasks && Array.isArray(tasks)) {
+      let blockedByConflict = false;
       for (const task of tasks) {
         const taskId = task.id || `task-${Math.floor(1000 + Math.random() * 9000)}`;
+        if (blockedByConflict) {
+          results.push({ taskId, status: 'PENDING', error: 'BLOCKED_BY_PREVIOUS_CONFLICT' });
+          continue;
+        }
         const role = (req as any).user?.role as UserRole;
         const adminRoles = [UserRole.OWNER, UserRole.ADMIN];
         const salesRoles = [...adminRoles, UserRole.CASHIER];
@@ -56,6 +61,7 @@ router.post('/session/sync', requireAuth(), async (req, res) => {
           (['EXPENSE_CREATE', 'CUSTOMER_CREATE', 'CUSTOMER_UPDATE', 'SUPPLIER_CREATE', 'SUPPLIER_UPDATE'].includes(task.type));
         if (!allowed) {
           results.push({ taskId, status: 'CONFLICT', error: 'OPERATION_NOT_ALLOWED_FOR_CURRENT_ROLE' });
+          blockedByConflict = true;
           continue;
         }
         
@@ -415,6 +421,7 @@ router.post('/session/sync', requireAuth(), async (req, res) => {
           console.error(`Offline sync conflict for task ${taskId}:`, err.message);
           await db.update(syncTasks).set({ status: 'CONFLICT' }).where(eq(syncTasks.id, taskId));
           results.push({ taskId, status: 'CONFLICT', error: err.message });
+          blockedByConflict = true;
         }
       }
     }

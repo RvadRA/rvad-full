@@ -341,7 +341,7 @@ export const api = {
     getPending(): Promise<SyncTask[]> {
       return apiRequest<SyncTask[]>('/api/sync/pending');
     },
-    resolve(id: string, status: 'RESOLVED' | 'CONFLICT'): Promise<void> {
+    resolve(id: string, status: 'CONFLICT'): Promise<void> {
       return apiRequest<void>(`/api/sync/resolve/${id}`, {
         method: 'POST',
         body: JSON.stringify({ status })

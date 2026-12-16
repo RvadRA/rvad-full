@@ -167,13 +167,22 @@ function AppContent() {
 
   // Local client-side offline queue and logs
   const [syncQueue, setSyncQueue] = useState<SyncTask[]>(() => {
-    const cached = localStorage.getItem('retail_sync_queue');
-    return cached ? JSON.parse(cached) : [];
+    try {
+      const cached = localStorage.getItem('retail_sync_queue');
+      return cached ? JSON.parse(cached) : [];
+    } catch (error) {
+      console.warn('Legacy localStorage queue is unavailable; IndexedDB remains the durable store.', error);
+      return [];
+    }
   });
 
   useEffect(() => {
-    // IndexedDB is the durable queue. localStorage is retained as a legacy fallback only.
-    localStorage.setItem('retail_sync_queue', JSON.stringify(syncQueue));
+    // IndexedDB is the durable queue. localStorage is retained as a best-effort legacy fallback only.
+    try {
+      localStorage.setItem('retail_sync_queue', JSON.stringify(syncQueue));
+    } catch (error) {
+      console.warn('Legacy localStorage queue could not be updated; IndexedDB remains authoritative.', error);
+    }
   }, [syncQueue]);
 
   useEffect(() => {
@@ -673,7 +682,10 @@ function AppContent() {
 
       // Preserve FIFO ordering: never send a newer operation ahead of older queued work.
       const queuedTasks = await getOfflineQueue();
-      if (queuedTasks.some(item => item.id !== task!.id)) return false;
+      if (queuedTasks.some(item => item.id !== task!.id)) {
+        autoSyncAttemptedRef.current = false;
+        return false;
+      }
 
       const response = await api.sync.sessionSync([task]);
       const result = response.tasksResults?.find(item => item.taskId === task!.id);

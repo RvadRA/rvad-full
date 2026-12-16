@@ -764,23 +764,23 @@ function AppContent() {
       productName: item.product.name,
       quantity: item.quantity,
       priceBuy: item.product.priceBuy,
-      priceSell: item.customPrice ?? item.product.priceSell,
+      priceSell: Math.round(item.customPrice ?? item.product.priceSell),
       discountPercent: item.discountPercent
     }));
 
-    const totalBeforeDiscount = cart.reduce((sum, item) => sum + ((item.customPrice ?? item.product.priceSell) * item.quantity), 0);
+    const totalBeforeDiscount = Math.round(cart.reduce((sum, item) => sum + ((item.customPrice ?? item.product.priceSell) * item.quantity), 0));
     const client = customers.find(c => c.id === customerId);
     const clientDiscPercent = client ? client.discountPercent : 0;
 
-    const totalDiscount = cart.reduce((sum, item) => {
+    const totalDiscount = Math.round(cart.reduce((sum, item) => {
       const currentPrice = item.customPrice ?? item.product.priceSell;
       const itemDisc = (currentPrice * item.quantity) * (item.discountPercent / 100);
       const custBonus = ((currentPrice * item.quantity) - itemDisc) * (clientDiscPercent / 100);
       return sum + itemDisc + custBonus;
-    }, 0);
+    }, 0));
 
-    const finalPrice = Math.max(0, Math.round(totalBeforeDiscount - totalDiscount));
-    const totalPriceBuy = cart.reduce((sum, item) => sum + (item.product.priceBuy * item.quantity), 0);
+    const finalPrice = Math.max(0, totalBeforeDiscount - totalDiscount);
+    const totalPriceBuy = Math.round(cart.reduce((sum, item) => sum + (item.product.priceBuy * item.quantity), 0));
 
     const newSale: SaleTransaction = {
       id: saleId,

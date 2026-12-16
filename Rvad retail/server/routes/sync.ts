@@ -156,26 +156,27 @@ router.post('/session/sync', requireAuth(), async (req, res) => {
               if (!corr?.id || !corr.productId || !Number.isSafeInteger(corr.oldStock) || !Number.isSafeInteger(corr.newStock) || corr.newStock < 0) {
                 throw new Error('INVALID_STOCK_CORRECTION_PAYLOAD');
               }
-              const existingLog = await tx.select().from(stockCorrectionLogs).where(eq(stockCorrectionLogs.id, corr.id));
-              if (existingLog.length === 0) {
-                const updated = await tx.update(products)
-                  .set({ stock: corr.newStock })
-                  .where(sql`${products.id} = ${corr.productId} AND ${products.stock} = ${corr.oldStock}`)
-                  .returning({ id: products.id, name: products.name });
-                if (updated.length === 0) {
-                  const current = await tx.select({ stock: products.stock }).from(products).where(eq(products.id, corr.productId));
-                  if (current.length === 0) throw new Error('PRODUCT_NOT_FOUND');
-                  throw new Error('CONFLICT_STOCK_CHANGED');
-                }
-                await tx.insert(stockCorrectionLogs).values({
-                  ...corr,
-                  productName: updated[0].name,
-                  timestamp: new Date(corr.timestamp),
-                });
+              const claimed = await tx.insert(stockCorrectionLogs).values({
+                ...corr,
+                timestamp: new Date(corr.timestamp),
+              }).onConflictDoNothing({ target: stockCorrectionLogs.id }).returning({ id: stockCorrectionLogs.id });
+              if (claimed.length === 0) {
+                await tx.update(syncTasks).set({ status: 'RESOLVED' }).where(eq(syncTasks.id, taskId));
+                return { taskId, status: 'RESOLVED', duplicate: true };
               }
-
+              const updated = await tx.update(products)
+                .set({ stock: corr.newStock })
+                .where(sql`${products.id} = ${corr.productId} AND ${products.stock} = ${corr.oldStock}`)
+                .returning({ id: products.id, name: products.name });
+              if (updated.length === 0) {
+                const current = await tx.select({ stock: products.stock }).from(products).where(eq(products.id, corr.productId));
+                if (current.length === 0) throw new Error('PRODUCT_NOT_FOUND');
+                throw new Error('CONFLICT_STOCK_CHANGED');
+              }
+              await tx.update(stockCorrectionLogs).set({ productName: updated[0].name }).where(eq(stockCorrectionLogs.id, corr.id));
               await tx.update(syncTasks).set({ status: 'RESOLVED' }).where(eq(syncTasks.id, taskId));
-              return { taskId, status: 'RESOLVED' };
+              return { taskId, status: 'RESOLVED', duplicate: false };
+
             } else if (task.type === 'GOODS_RECEIPT') {
               const receipt = task.payload;
               const corr = receipt?.correction;
@@ -185,27 +186,31 @@ router.post('/session/sync', requireAuth(), async (req, res) => {
               }
               const supplier = await tx.select({ id: suppliers.id }).from(suppliers).where(eq(suppliers.id, receipt.supplierId));
               if (supplier.length === 0) throw new Error('SUPPLIER_NOT_FOUND');
-              const existingLog = await tx.select().from(stockCorrectionLogs).where(eq(stockCorrectionLogs.id, corr.id));
-              if (existingLog.length === 0) {
-                // A receipt is a quantity increment, not a stale absolute stock snapshot.
+
+              // Claim the receipt log before side effects. Its unique ID makes concurrent
+              // retries with different queue IDs idempotent as one atomic operation.
+              const claimed = await tx.insert(stockCorrectionLogs).values({
+                ...corr,
+                timestamp: new Date(corr.timestamp),
+              }).onConflictDoNothing({ target: stockCorrectionLogs.id }).returning({ id: stockCorrectionLogs.id });
+              if (claimed.length > 0) {
                 const updated = await tx.update(products)
                   .set({ stock: sql`${products.stock} + ${quantity}` })
                   .where(eq(products.id, corr.productId))
                   .returning({ stock: products.stock, name: products.name });
                 if (updated.length === 0) throw new Error('PRODUCT_NOT_FOUND');
-                await tx.insert(stockCorrectionLogs).values({
-                  ...corr,
+                await tx.update(stockCorrectionLogs).set({
                   oldStock: updated[0].stock - quantity,
                   newStock: updated[0].stock,
                   productName: updated[0].name,
-                  timestamp: new Date(corr.timestamp),
-                });
+                }).where(eq(stockCorrectionLogs.id, corr.id));
                 if (receipt.debtIncrease > 0) {
                   await tx.update(suppliers)
                     .set({ debt: sql`${suppliers.debt} + ${receipt.debtIncrease}` })
                     .where(eq(suppliers.id, receipt.supplierId));
                 }
               }
+
               if (receipt.expense?.id) {
                 const existingExpense = await tx.select().from(businessExpenses).where(eq(businessExpenses.id, receipt.expense.id));
                 if (existingExpense.length === 0) {
@@ -216,7 +221,7 @@ router.post('/session/sync', requireAuth(), async (req, res) => {
                 }
               }
               await tx.update(syncTasks).set({ status: 'RESOLVED' }).where(eq(syncTasks.id, taskId));
-              return { taskId, status: 'RESOLVED' };
+              return { taskId, status: 'RESOLVED', duplicate: claimed.length === 0 };
 
             } else if (task.type === 'EXPENSE_CREATE') {
               const expense = task.payload;

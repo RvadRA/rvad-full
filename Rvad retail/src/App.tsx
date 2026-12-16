@@ -704,7 +704,9 @@ function AppContent() {
         queryClient.invalidateQueries({ queryKey: ['auditLogs'] });
         return product;
       } catch (error) {
-        if (typeof navigator !== 'undefined' && navigator.onLine) throw error;
+        // Keep the user's completed form data durable even if the device reports online
+        // while the API itself is unreachable. The server will validate it on retry.
+        console.warn('Product create deferred to offline sync:', error);
       }
     }
     await createProductSyncTask('PRODUCT_CREATE', product);
@@ -724,7 +726,8 @@ function AppContent() {
         queryClient.invalidateQueries({ queryKey: ['auditLogs'] });
         return;
       } catch (error) {
-        if (typeof navigator !== 'undefined' && navigator.onLine) throw error;
+        // A connected network does not guarantee API reachability; retain the edit locally.
+        console.warn('Product update deferred to offline sync:', error);
       }
     }
     await createProductSyncTask('PRODUCT_UPDATE', updatedProduct);

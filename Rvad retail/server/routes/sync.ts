@@ -192,9 +192,9 @@ router.post('/session/sync', requireAuth(), async (req, res) => {
                   id: `aud-offline-payment-${payment.id}`,
                   timestamp: new Date(payment.timestamp),
                   role,
-                  userName: payment.customerName || 'Offline Customer',
+                  userName: (req as any).user.name || 'Offline Sync',
                   action: 'Офлайн-погашение долга синхронизировано',
-                  details: `Синхронизировано погашение долга на ${payment.amount}. Остаток долга: ${updatedCustomer[0]?.debt ?? 'неизвестен'}.`,
+                  details: `Клиент ${payment.customerName || payment.customerId}: погашение ${payment.amount}. Остаток долга: ${updatedCustomer[0]?.debt ?? 'неизвестен'}.`,
                   severity: 'INFO',
                 });
               }

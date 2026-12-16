@@ -22,15 +22,25 @@ export class ApiError extends Error {
   }
 }
 
-let jwtToken: string | null = localStorage.getItem('jwt_token');
+let jwtToken: string | null = (() => {
+  try {
+    return localStorage.getItem('jwt_token');
+  } catch {
+    return null;
+  }
+})();
 
 export const apiTokenManager = {
   setToken(token: string | null) {
     jwtToken = token;
-    if (token) {
-      localStorage.setItem('jwt_token', token);
-    } else {
-      localStorage.removeItem('jwt_token');
+    try {
+      if (token) {
+        localStorage.setItem('jwt_token', token);
+      } else {
+        localStorage.removeItem('jwt_token');
+      }
+    } catch (error) {
+      console.warn('JWT token could not be persisted in localStorage.', error);
     }
   },
   getToken() {

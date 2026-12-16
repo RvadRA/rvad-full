@@ -1085,13 +1085,14 @@ function AppContent() {
       discountPercent: updatedCustomer.discountPercent,
       notes: updatedCustomer.notes,
     };
+    const password = updatedCustomer.password;
     const current = queryClient.getQueryData<Customer[]>(['customers']) || customers;
     const next = current.map(item => item.id === updatedCustomer.id ? { ...item, ...patch } : item);
     await putOfflineRecord('customers', next);
     queryClient.setQueryData(['customers'], next);
     try {
       if (!isOnline) throw new Error('OFFLINE');
-      await api.customers.update(updatedCustomer.id, patch);
+      await api.customers.update(updatedCustomer.id, { ...patch, ...(password ? { password } : {}) });
     } catch (error: any) {
       if (error?.status && error.status < 500) {
         await putOfflineRecord('customers', current);
@@ -1099,6 +1100,9 @@ function AppContent() {
         throw error;
       }
       await createOfflineSyncTask('CUSTOMER_UPDATE', patch);
+      if (password) {
+        setTelegramToast({ message: 'Изменения профиля сохранены. Смена пароля требует подключения к интернету.', type: 'OFFLINE' });
+      }
     }
   };
 

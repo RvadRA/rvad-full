@@ -347,7 +347,19 @@ function AppContent() {
 
   const { data: employees = [] } = useQuery<Employee[]>({
     queryKey: ['employees'],
-    queryFn: () => api.employees.list(),
+    queryFn: async () => {
+      try {
+        const fresh = await api.employees.list();
+        await putOfflineRecord('employees', fresh);
+        return fresh;
+      } catch (error) {
+        const cached = await getOfflineRecord<Employee[]>('employees');
+        if (cached?.length) return cached;
+        const cachedSessionEmployee = await getOfflineRecord<Employee>('retail_current_employee');
+        if (cachedSessionEmployee) return [cachedSessionEmployee];
+        throw error;
+      }
+    },
     enabled: !!currentUserId
   });
 
@@ -383,7 +395,8 @@ function AppContent() {
   // API unauthorized event handler redirecting to login screen
   useEffect(() => {
     const handleUnauthorized = () => {
-      setCurrentUserId(null);
+      // Keep the locally restored employee session when the server token expires.
+      // Offline work remains available; server-only actions wait for reconnection.
       setJwtToken(null);
     };
     window.addEventListener('api-unauthorized', handleUnauthorized);
@@ -445,10 +458,25 @@ function AppContent() {
           if (newPin.length === pinLength) {
             api.auth.login(newPin, authenticatingEmployee.id).then((res) => {
               soundEngine.playAuthSuccess();
+
+              // Keep the authenticated employee available after app/browser/device restart.
+
+              const cachedEmployees = await getOfflineRecord<Employee[]>('employees') || [];
+
+              const offlineEmployees = [...cachedEmployees.filter(employee => employee.id !== res.employee.id), res.employee];
+
+              await putOfflineRecord('employees', offlineEmployees);
+
+              await putOfflineRecord('retail_current_employee', res.employee);
+
               setCurrentUserId(res.employee.id);
+
               setJwtToken(res.token);
+
               setAuthenticatingEmployee(null);
+
               setEnteredPin('');
+
               queryClient.invalidateQueries();
             }).catch(() => {
               soundEngine.playError();
@@ -1598,10 +1626,25 @@ function AppContent() {
             if (newPin.length === pinLength) {
               api.auth.login(newPin, authenticatingEmployee.id).then((res) => {
                 soundEngine.playAuthSuccess();
+
+                // Keep the authenticated employee available after app/browser/device restart.
+
+                const cachedEmployees = await getOfflineRecord<Employee[]>('employees') || [];
+
+                const offlineEmployees = [...cachedEmployees.filter(employee => employee.id !== res.employee.id), res.employee];
+
+                await putOfflineRecord('employees', offlineEmployees);
+
+                await putOfflineRecord('retail_current_employee', res.employee);
+
                 setCurrentUserId(res.employee.id);
+
                 setJwtToken(res.token);
+
                 setAuthenticatingEmployee(null);
+
                 setEnteredPin('');
+
                 queryClient.invalidateQueries();
               }).catch(() => {
                 soundEngine.playError();

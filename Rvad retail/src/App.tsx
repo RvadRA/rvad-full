@@ -171,26 +171,34 @@ function AppContent() {
   });
 
   useEffect(() => {
+    // IndexedDB is the durable queue. localStorage is retained as a legacy fallback only.
     localStorage.setItem('retail_sync_queue', JSON.stringify(syncQueue));
-    syncQueue.forEach(task => {
-      enqueueOfflineTask({ ...task, createdAt: task.timestamp, status: 'PENDING', attempts: 0 }).catch(error => {
-        console.error('Не удалось сохранить задачу синхронизации в IndexedDB:', error);
-      });
-    });
   }, [syncQueue]);
 
   useEffect(() => {
-    getOfflineQueue().then(tasks => {
-      if (tasks.length) {
-        setSyncQueue(current => {
-          const merged = new Map(current.map(task => [task.id, task]));
-          tasks.forEach(task => {
-            merged.set(task.id, { id: task.id, type: task.type as SyncTask['type'], payload: task.payload, timestamp: task.createdAt, status: task.status === 'CONFLICT' ? 'CONFLICT' : 'PENDING' } as SyncTask);
-          });
-          return Array.from(merged.values());
-        });
-      }
+    getOfflineQueue().then(async tasks => {
+      const knownIds = new Set(tasks.map(task => task.id));
+      const legacyTasks = syncQueue.filter(task => !knownIds.has(task.id));
+      await Promise.all(legacyTasks.map(task => enqueueOfflineTask({
+        ...task,
+        createdAt: task.timestamp,
+        status: task.status === 'CONFLICT' ? 'CONFLICT' : 'PENDING',
+        attempts: 0,
+      })));
+      const merged = new Map(syncQueue.map(task => [task.id, task]));
+      tasks.forEach(task => {
+        merged.set(task.id, {
+          id: task.id,
+          type: task.type as SyncTask['type'],
+          payload: task.payload,
+          timestamp: task.createdAt,
+          status: task.status === 'CONFLICT' ? 'CONFLICT' : 'PENDING',
+        } as SyncTask);
+      });
+      setSyncQueue(Array.from(merged.values()));
     }).catch(error => console.error('Не удалось восстановить очередь IndexedDB:', error));
+  // Restore/migrate once at startup; later updates are persisted by the operation handlers.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // React Query server-state definitions
@@ -224,7 +232,17 @@ function AppContent() {
 
   const { data: customers = [] } = useQuery<Customer[]>({
     queryKey: ['customers'],
-    queryFn: () => api.customers.list(),
+    queryFn: async () => {
+      try {
+        const fresh = await api.customers.list();
+        await putOfflineRecord('customers', fresh);
+        return fresh;
+      } catch (error) {
+        const cached = await getOfflineRecord<Customer[]>('customers');
+        if (cached) return cached;
+        throw error;
+      }
+    },
     enabled: !!currentUserId,
     refetchInterval: 2000
   });
@@ -237,14 +255,34 @@ function AppContent() {
 
   const { data: sales = [] } = useQuery<SaleTransaction[]>({
     queryKey: ['sales'],
-    queryFn: () => api.sales.list(),
+    queryFn: async () => {
+      try {
+        const fresh = await api.sales.list();
+        await putOfflineRecord('sales', fresh);
+        return fresh;
+      } catch (error) {
+        const cached = await getOfflineRecord<SaleTransaction[]>('sales');
+        if (cached) return cached;
+        throw error;
+      }
+    },
     enabled: !!currentUserId,
     refetchInterval: 2000
   });
 
   const { data: debtPayments = [] } = useQuery<DebtPayment[]>({
     queryKey: ['debtPayments'],
-    queryFn: () => api.debtPayments.list(),
+    queryFn: async () => {
+      try {
+        const fresh = await api.debtPayments.list();
+        await putOfflineRecord('debtPayments', fresh);
+        return fresh;
+      } catch (error) {
+        const cached = await getOfflineRecord<DebtPayment[]>('debtPayments');
+        if (cached) return cached;
+        throw error;
+      }
+    },
     enabled: !!currentUserId,
     refetchInterval: 2000
   });
@@ -569,6 +607,16 @@ function AppContent() {
     });
   };
 
+  const createOfflineSyncTask = async (type: SyncTask['type'], payload: any, timestamp = new Date().toISOString()) => {
+    const randomId = typeof crypto !== 'undefined' && 'randomUUID' in crypto
+      ? crypto.randomUUID()
+      : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    const task: SyncTask = { id: `task-${randomId}`, type, payload, timestamp, status: 'PENDING' };
+    await enqueueOfflineTask({ ...task, createdAt: timestamp, status: 'PENDING', attempts: 0 });
+    setSyncQueue(prev => [...prev.filter(item => item.id !== task.id), task]);
+    return task;
+  };
+
   const handleAddTransaction = async (
     cart: CartItem[],
     paymentMethod: 'CASH' | 'CARD' | 'DEBT' | 'SPLIT',
@@ -577,7 +625,7 @@ function AppContent() {
     paidDebt: number,
     customerId?: string
   ) => {
-    const saleId = `sale-${Math.floor(10000 + Math.random() * 90000)}`;
+    const saleId = `sale-${typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`}`;
     const timestamp = new Date().toISOString();
 
     const itemsForSale = cart.map(item => ({
@@ -628,18 +676,40 @@ function AppContent() {
       queryClient.invalidateQueries({ queryKey: ['auditLogs'] });
       queryClient.invalidateQueries({ queryKey: ['correctionLogs'] });
     } else {
-      const newTask: SyncTask = {
-        id: `task-${Math.floor(1000 + Math.random() * 9000)}`,
-        type: 'SALE_TRANSACTION',
-        payload: { ...newSale, synced: false },
-        timestamp,
-        status: 'PENDING'
-      };
-      setSyncQueue(prev => [...prev, newTask]);
+      const offlineSale = { ...newSale, synced: false };
+      await createOfflineSyncTask('SALE_TRANSACTION', offlineSale, timestamp);
+
+      const currentSales = queryClient.getQueryData<SaleTransaction[]>(['sales']) || sales;
+      const nextSales = [...currentSales.filter(item => item.id !== offlineSale.id), offlineSale];
+      await putOfflineRecord('sales', nextSales);
+      queryClient.setQueryData(['sales'], nextSales);
+
+      const currentProducts = queryClient.getQueryData<Product[]>(['products']) || products;
+      const nextProducts = currentProducts.map(product => {
+        const soldQuantity = itemsForSale.filter(item => item.productId === product.id)
+          .reduce((sum, item) => sum + item.quantity, 0);
+        return soldQuantity > 0
+          ? { ...product, stock: Math.max(0, product.stock - soldQuantity) }
+          : product;
+      });
+      await putOfflineRecord('products', nextProducts);
+      queryClient.setQueryData(['products'], nextProducts);
+
+      const debtIncrease = paymentMethod === 'DEBT' ? finalPrice : paidDebt;
+      if (customerId && debtIncrease > 0) {
+        const currentCustomers = queryClient.getQueryData<Customer[]>(['customers']) || customers;
+        const nextCustomers = currentCustomers.map(customer => customer.id === customerId
+          ? { ...customer, debt: customer.debt + debtIncrease }
+          : customer);
+        await putOfflineRecord('customers', nextCustomers);
+        queryClient.setQueryData(['customers'], nextCustomers);
+      }
+
       setSyncLogs(prev => [
         ...prev,
-        `[ОФЛАЙН] Создан локальный чек #${saleId.split('-').pop()?.toUpperCase() || saleId.toUpperCase()}. Пакет добавлен в буфер.`
+        `[ОФЛАЙН] Создан локальный чек #${saleId.split('-').pop()?.toUpperCase() || saleId.toUpperCase()}. Чек и очередь сохранены в IndexedDB.`
       ]);
+      return offlineSale;
     }
     return newSale;
   };
@@ -649,7 +719,7 @@ function AppContent() {
     const customerName = customers.find(c => c.id === customerId)?.name || 'Неизвестный клиент';
 
     const newPayment: DebtPayment = {
-      id: `pay-${Math.floor(10000 + Math.random() * 90000)}`,
+      id: `pay-${typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`}`,
       customerId,
       customerName,
       amount,
@@ -664,17 +734,24 @@ function AppContent() {
       queryClient.invalidateQueries({ queryKey: ['customers'] });
       queryClient.invalidateQueries({ queryKey: ['auditLogs'] });
     } else {
-      const newTask: SyncTask = {
-        id: `task-${Math.floor(1000 + Math.random() * 9000)}`,
-        type: 'DEBT_PAYMENT',
-        payload: newPayment,
-        timestamp,
-        status: 'PENDING'
-      };
-      setSyncQueue(prev => [...prev, newTask]);
+      const offlinePayment = { ...newPayment, synced: false };
+      await createOfflineSyncTask('DEBT_PAYMENT', offlinePayment, timestamp);
+
+      const currentPayments = queryClient.getQueryData<DebtPayment[]>(['debtPayments']) || debtPayments;
+      const nextPayments = [...currentPayments.filter(item => item.id !== offlinePayment.id), offlinePayment];
+      await putOfflineRecord('debtPayments', nextPayments);
+      queryClient.setQueryData(['debtPayments'], nextPayments);
+
+      const currentCustomers = queryClient.getQueryData<Customer[]>(['customers']) || customers;
+      const nextCustomers = currentCustomers.map(customer => customer.id === customerId
+        ? { ...customer, debt: Math.max(0, customer.debt - amount) }
+        : customer);
+      await putOfflineRecord('customers', nextCustomers);
+      queryClient.setQueryData(['customers'], nextCustomers);
+
       setSyncLogs(prev => [
         ...prev,
-        `[ОФЛАЙН] Внесено погашение долга от '${customerName}' на ${amount} руб. Добавлено в очередь.`
+        `[ОФЛАЙН] Внесено погашение долга от '${customerName}' на ${amount} руб. Платёж и очередь сохранены в IndexedDB.`
       ]);
     }
   };

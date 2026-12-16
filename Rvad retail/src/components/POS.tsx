@@ -16,11 +16,12 @@ interface POSProps {
   products: Product[];
   customers: Customer[];
   sales: SaleTransaction[];
+  isOnline: boolean;
   onAddTransaction: (cart: CartItem[], paymentMethod: 'CASH' | 'CARD' | 'DEBT' | 'SPLIT', paidCash: number, paidCard: number, paidDebt: number, customerId?: string) => any;
   cashierName: string;
 }
 
-export default function POS({ products, customers, sales, onAddTransaction, cashierName }: POSProps) {
+export default function POS({ products, customers, sales, isOnline, onAddTransaction, cashierName }: POSProps) {
   const [isSoundActive, setIsSoundActive] = useState(() => soundEngine.isSoundEnabled());
   const [isVoiceActive, setIsVoiceActive] = useState(() => soundEngine.isVoiceEnabled());
   const [activeSubTab, setActiveSubTab] = useState<'new-sale' | 'history'>('new-sale');
@@ -1664,6 +1665,15 @@ export default function POS({ products, customers, sales, onAddTransaction, cash
                   Смешанный
                 </button>
               </div>
+
+              {!isOnline && (paymentMethod === 'DEBT' || paymentMethod === 'SPLIT') && selectedCustomerId && (
+                <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-[11px] leading-relaxed text-amber-200">
+                  <div className="mb-1 flex items-center gap-1.5 font-bold">
+                    <AlertCircle className="h-4 w-4" /> Офлайн: баланс клиента может быть устаревшим
+                  </div>
+                  Данные взяты из локального кеша. Другой кассир мог изменить долг после последнего обновления. Продажа сохранится на устройстве, а сервер проверит актуальный лимит при синхронизации. До подтверждения сервером операция может остаться конфликтной.
+                </div>
+              )}
 
               {paymentMethod === 'SPLIT' && (
                 <div className="grid grid-cols-2 gap-3 pt-2">

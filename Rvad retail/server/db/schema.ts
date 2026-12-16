@@ -153,7 +153,7 @@ export const securityAuditLogs = pgTable('security_audit_logs', {
 
 export const syncTasks = pgTable('sync_tasks', {
   id: text('id').primaryKey(),
-  type: text('type').$type<'SALE_TRANSACTION' | 'DEBT_PAYMENT' | 'STOCK_CORRECTION' | 'EXPENSE_CREATE' | 'EXPENSE_UPDATE' | 'EXPENSE_DELETE' | 'GOODS_RECEIPT' | 'CUSTOMER_CREATE' | 'CUSTOMER_UPDATE' | 'CUSTOMER_DELETE' | 'SUPPLIER_CREATE' | 'SUPPLIER_UPDATE' | 'SUPPLIER_DELETE' | 'PRODUCT_CREATE' | 'PRODUCT_UPDATE'>().notNull(),
+  type: text('type').$type<'SALE_TRANSACTION' | 'DEBT_PAYMENT' | 'STOCK_CORRECTION' | 'EXPENSE_CREATE' | 'EXPENSE_UPDATE' | 'EXPENSE_DELETE' | 'GOODS_RECEIPT' | 'CUSTOMER_CREATE' | 'CUSTOMER_UPDATE' | 'CUSTOMER_DELETE' | 'SUPPLIER_CREATE' | 'SUPPLIER_UPDATE' | 'SUPPLIER_DELETE' | 'CATEGORY_CREATE' | 'CATEGORY_UPDATE' | 'CATEGORY_DELETE' | 'PRODUCT_CREATE' | 'PRODUCT_UPDATE'>().notNull(),
   payload: jsonb('payload').notNull(),
   timestamp: timestamp('timestamp', { withTimezone: true }).defaultNow().notNull(),
   status: text('status').$type<'PENDING' | 'RESOLVED' | 'CONFLICT'>().default('PENDING').notNull(),

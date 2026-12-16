@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { db } from '../db/connection';
-import { syncTasks, saleTransactions, products, customers, stockCorrectionLogs, securityAuditLogs, debtPayments, employees, businessExpenses } from '../db/schema';
+import { syncTasks, saleTransactions, products, customers, stockCorrectionLogs, securityAuditLogs, debtPayments, employees, businessExpenses, suppliers } from '../db/schema';
 import { eq } from 'drizzle-orm';
 import { requireAuth } from '../middleware/requireAuth';
 import { UserRole } from '../../src/types';
@@ -153,6 +153,36 @@ router.post('/session/sync', requireAuth(), async (req, res) => {
                 });
               }
 
+              await tx.update(syncTasks).set({ status: 'RESOLVED' }).where(eq(syncTasks.id, taskId));
+              return { taskId, status: 'RESOLVED' };
+
+            } else if (task.type === 'GOODS_RECEIPT') {
+              const receipt = task.payload;
+              const corr = receipt?.correction;
+              if (!corr?.id || !corr.productId || !Number.isFinite(corr.newStock) || corr.newStock < 0 || !receipt.supplierId || !Number.isFinite(receipt.debtIncrease) || receipt.debtIncrease < 0) {
+                throw new Error('INVALID_GOODS_RECEIPT_PAYLOAD');
+              }
+              const product = await tx.select().from(products).where(eq(products.id, corr.productId));
+              if (product.length === 0) throw new Error('PRODUCT_NOT_FOUND');
+              const supplier = await tx.select().from(suppliers).where(eq(suppliers.id, receipt.supplierId));
+              if (supplier.length === 0) throw new Error('SUPPLIER_NOT_FOUND');
+              const existingLog = await tx.select().from(stockCorrectionLogs).where(eq(stockCorrectionLogs.id, corr.id));
+              if (existingLog.length === 0) {
+                await tx.update(products).set({ stock: corr.newStock }).where(eq(products.id, corr.productId));
+                await tx.insert(stockCorrectionLogs).values({ ...corr, timestamp: new Date(corr.timestamp) });
+                if (receipt.debtIncrease > 0) {
+                  await tx.update(suppliers).set({ debt: supplier[0].debt + receipt.debtIncrease }).where(eq(suppliers.id, receipt.supplierId));
+                }
+              }
+              if (receipt.expense?.id) {
+                const existingExpense = await tx.select().from(businessExpenses).where(eq(businessExpenses.id, receipt.expense.id));
+                if (existingExpense.length === 0) {
+                  await tx.insert(businessExpenses).values({
+                    ...receipt.expense,
+                    timestamp: new Date(receipt.expense.timestamp || task.timestamp),
+                  });
+                }
+              }
               await tx.update(syncTasks).set({ status: 'RESOLVED' }).where(eq(syncTasks.id, taskId));
               return { taskId, status: 'RESOLVED' };
 

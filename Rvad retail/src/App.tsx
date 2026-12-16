@@ -910,7 +910,10 @@ function AppContent() {
     queryClient.setQueryData(['products'], next);
     if (isOnline) {
       try {
-        await api.products.update(updatedProduct.id, updatedProduct);
+        // Stock is managed by sales/receipt/correction transactions. A cached product
+        // profile edit must never overwrite a newer server stock balance.
+        const { stock: _cachedStock, ...profileFields } = updatedProduct;
+        await api.products.update(updatedProduct.id, profileFields);
         queryClient.invalidateQueries({ queryKey: ['products'] });
         queryClient.invalidateQueries({ queryKey: ['auditLogs'] });
         return;

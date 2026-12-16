@@ -469,45 +469,31 @@ function AppContent() {
 
               try {
 
-
                 const cachedEmployees = await getOfflineRecord<Employee[]>('employees') || [];
-
 
                 const offlineEmployees = [...cachedEmployees.filter(employee => employee.id !== res.employee.id), res.employee];
 
-
                 await putOfflineRecord('employees', offlineEmployees);
-
 
                 await putOfflineRecord('retail_current_employee', res.employee);
 
-
                 localStorage.setItem('retail_current_employee', JSON.stringify(res.employee));
-
 
               } catch (storageError) {
 
-
                 // A storage failure must not turn a successful online login into a PIN error.
-
 
                 try {
 
-
                   localStorage.setItem('retail_current_employee', JSON.stringify(res.employee));
-
 
                 } catch (fallbackError) {
 
-
                   console.warn('Профиль сотрудника не удалось сохранить локально:', fallbackError);
-
 
                 }
 
-
                 console.warn('Не удалось сохранить профиль в IndexedDB:', storageError);
-
 
               }
 
@@ -1647,6 +1633,7 @@ function AppContent() {
             try {
               await putOfflineRecord('retail_current_employee', result.employee);
               await putOfflineRecord('employees', [result.employee]);
+              localStorage.setItem('retail_current_employee', JSON.stringify(result.employee));
             } catch (error) {
               console.warn('Не удалось сохранить профиль владельца для офлайн-восстановления:', error);
             }
@@ -1681,45 +1668,31 @@ function AppContent() {
 
                 try {
 
-
                   const cachedEmployees = await getOfflineRecord<Employee[]>('employees') || [];
-
 
                   const offlineEmployees = [...cachedEmployees.filter(employee => employee.id !== res.employee.id), res.employee];
 
-
                   await putOfflineRecord('employees', offlineEmployees);
-
 
                   await putOfflineRecord('retail_current_employee', res.employee);
 
-
                   localStorage.setItem('retail_current_employee', JSON.stringify(res.employee));
-
 
                 } catch (storageError) {
 
-
                   // A storage failure must not turn a successful online login into a PIN error.
-
 
                   try {
 
-
                     localStorage.setItem('retail_current_employee', JSON.stringify(res.employee));
-
 
                   } catch (fallbackError) {
 
-
                     console.warn('Профиль сотрудника не удалось сохранить локально:', fallbackError);
-
 
                   }
 
-
                   console.warn('Не удалось сохранить профиль в IndexedDB:', storageError);
-
 
                 }
 
@@ -2576,7 +2549,6 @@ function AppContent() {
             />
           )}
 
-       
           {activeTab === 'deadstock' && (
             <DeadStock 
               products={products} 

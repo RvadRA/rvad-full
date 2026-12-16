@@ -34,6 +34,8 @@ export default function SyncManager({
   customers = [],
   employees = []
 }: SyncManagerProps) {
+  const conflictCount = syncQueue.filter(task => task.status === 'CONFLICT').length;
+  const pendingCount = syncQueue.filter(task => task.status !== 'CONFLICT').length;
 
   // Interactive Telegram Simulator State
   const [messages, setMessages] = useState<Array<{ sender: 'owner' | 'bot'; text: string; time: string }>>([
@@ -223,16 +225,22 @@ export default function SyncManager({
           <div className="space-y-1.5">
             <h3 className="text-xs font-bold text-slate-400 uppercase tracking-wider font-mono">Разрешение Инцидентов</h3>
             <div className="flex items-center gap-2">
-              <CheckCircle className="w-5 h-5 text-emerald-400" />
-              <span className="text-sm font-semibold text-white">Все конфликты улажены</span>
+              {conflictCount > 0 ? <AlertTriangle className="w-5 h-5 text-amber-400" /> : <CheckCircle className="w-5 h-5 text-emerald-400" />}
+              <span className="text-sm font-semibold text-white">
+                {conflictCount > 0 ? `Конфликтов: ${conflictCount}` : pendingCount > 0 ? `Ожидают синхронизации: ${pendingCount}` : 'Неразрешённых конфликтов нет'}
+              </span>
             </div>
             <p className="text-[11.5px] text-slate-400 leading-relaxed">
-              Коммит-протокол: Складские балансы закупа перепроверяются сервером по правилу FIFO. Минусовой остаток не рушит транзакции.
+              {conflictCount > 0
+                ? 'Конфликтные операции сохранены на устройстве. Проверьте остатки и данные, затем запустите ручную повторную синхронизацию.'
+                : pendingCount > 0
+                  ? 'Операции ожидают подтверждения сервера. Очередь хранится локально.'
+                  : 'Сервер подтвердил обработку всех операций, находящихся в локальной очереди.'}
             </p>
           </div>
           <div className="mt-4 pt-4 border-t border-slate-800/60 flex items-center justify-between text-xs text-slate-500 font-mono">
-            <span>Протокол реконсиляции:</span>
-            <span className="text-indigo-400 font-bold">AUTO_MERGE_v1</span>
+            <span>Требуют проверки:</span>
+            <span className={conflictCount > 0 ? 'text-amber-400 font-bold' : 'text-emerald-400 font-bold'}>{conflictCount}</span>
           </div>
         </div>
       </div>
@@ -266,6 +274,7 @@ export default function SyncManager({
                     <th className="pb-2">ID таски</th>
                     <th className="pb-2">Тип События</th>
                     <th className="pb-2 text-right">Детали события</th>
+                    <th className="pb-2 text-right">Статус</th>
                     <th className="pb-2 text-right">Время</th>
                   </tr>
                 </thead>
@@ -274,26 +283,48 @@ export default function SyncManager({
                     <tr key={task.id} className="hover:bg-slate-900/40 text-slate-300">
                       <td className="py-2.5 font-mono text-[10px] text-slate-500">{task.id}</td>
                       <td className="py-2.5">
-                        {task.type === 'SALE_TRANSACTION' && (
-                          <span className="bg-emerald-500/10 text-emerald-400 px-2 py-0.5 rounded-full text-[10px] font-semibold border border-emerald-500/20">
-                            Продажа (POS)
-                          </span>
-                        )}
-                        {task.type === 'DEBT_PAYMENT' && (
-                          <span className="bg-indigo-500/10 text-indigo-400 px-2 py-0.5 rounded-full text-[10px] font-semibold border border-indigo-500/20">
-                            Погашение долга
-                          </span>
-                        )}
-                        {task.type === 'STOCK_CORRECTION' && (
-                          <span className="bg-amber-500/10 text-amber-500 px-2 py-0.5 rounded-full text-[10px] font-semibold border border-amber-500/20">
-                            Накладная / Склад
-                          </span>
-                        )}
+                        <span className="bg-indigo-500/10 text-indigo-300 px-2 py-0.5 rounded-full text-[10px] font-semibold border border-indigo-500/20">
+                          {({
+                            SALE_TRANSACTION: 'Продажа POS',
+                            DEBT_PAYMENT: 'Погашение долга',
+                            STOCK_CORRECTION: 'Корректировка склада',
+                            GOODS_RECEIPT: 'Приход товара',
+                            EXPENSE_CREATE: 'Новый расход',
+                            EXPENSE_UPDATE: 'Изменение расхода',
+                            EXPENSE_DELETE: 'Удаление расхода',
+                            CUSTOMER_CREATE: 'Новый клиент',
+                            CUSTOMER_UPDATE: 'Изменение клиента',
+                            CUSTOMER_DELETE: 'Удаление клиента',
+                            SUPPLIER_CREATE: 'Новый поставщик',
+                            SUPPLIER_UPDATE: 'Изменение поставщика',
+                            SUPPLIER_DELETE: 'Удаление поставщика',
+                            CATEGORY_CREATE: 'Новая категория',
+                            CATEGORY_UPDATE: 'Изменение категории',
+                            CATEGORY_DELETE: 'Удаление категории',
+                            PRODUCT_CREATE: 'Новый товар',
+                            PRODUCT_UPDATE: 'Изменение товара',
+                          } as Record<SyncTask['type'], string>)[task.type]}
+                        </span>
                       </td>
                       <td className="py-2.5 text-right font-medium text-white">
                         {task.type === 'SALE_TRANSACTION' && `${task.payload.finalPrice} руб.`}
                         {task.type === 'DEBT_PAYMENT' && `-${task.payload.amount} руб.`}
-                        {task.type === 'STOCK_CORRECTION' && `Смена остатка`}
+                        {task.type === 'STOCK_CORRECTION' && 'Изменение остатка'}
+                        {task.type === 'GOODS_RECEIPT' && `+${task.payload.correction?.newStock - task.payload.correction?.oldStock} ед.`}
+                        {task.type.startsWith('EXPENSE_') && task.payload.amount !== undefined && `${task.payload.amount} руб.`}
+                        {task.type.startsWith('CUSTOMER_') && (task.payload.name || task.payload.id)}
+                        {task.type.startsWith('SUPPLIER_') && (task.payload.company || task.payload.name || task.payload.id)}
+                        {task.type.startsWith('CATEGORY_') && (task.payload.name || task.payload.id)}
+                        {task.type.startsWith('PRODUCT_') && (task.payload.name || task.payload.id)}
+                        {task.lastError && <div className="mt-1 max-w-[220px] text-[10px] font-normal text-amber-400">{task.lastError}</div>}
+                      </td>
+                      <td className="py-2.5 text-right">
+                        <span className={task.status === 'CONFLICT'
+                          ? 'text-amber-400 font-semibold'
+                          : 'text-sky-300 font-semibold'}>
+                          {task.status === 'CONFLICT' ? 'КОНФЛИКТ' : 'ОЖИДАЕТ'}
+                        </span>
+                        {task.attempts ? <div className="text-[9px] text-slate-500">Попыток: {task.attempts}</div> : null}
                       </td>
                       <td className="py-2.5 text-right text-slate-500 text-[10px] font-mono">
                         {new Date(task.timestamp).toLocaleTimeString('ru-RU')}

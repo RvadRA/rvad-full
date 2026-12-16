@@ -12,6 +12,16 @@ import {
   Employee
 } from '../types';
 
+export class ApiError extends Error {
+  status: number;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+  }
+}
+
 let jwtToken: string | null = localStorage.getItem('jwt_token');
 
 export const apiTokenManager = {
@@ -47,7 +57,7 @@ async function apiRequest<T>(path: string, options: RequestInit = {}): Promise<T
   if (response.status === 401) {
     apiTokenManager.setToken(null);
     window.dispatchEvent(new Event('api-unauthorized'));
-    throw new Error('Unauthorized');
+    throw new ApiError('Unauthorized', 401);
   }
 
   let data: any = null;
@@ -60,7 +70,7 @@ async function apiRequest<T>(path: string, options: RequestInit = {}): Promise<T
   }
 
   if (!response.ok) {
-    throw new Error(data?.error || data?.description || data?.message || `HTTP error ${response.status}`);
+    throw new ApiError(data?.error || data?.description || data?.message || `HTTP error ${response.status}`, response.status);
   }
 
   return data as T;

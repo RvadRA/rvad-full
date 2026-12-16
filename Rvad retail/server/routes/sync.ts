@@ -46,14 +46,23 @@ router.post('/session/sync', requireAuth(), async (req, res) => {
       for (const task of tasks) {
         const taskId = task.id || `task-${Math.floor(1000 + Math.random() * 9000)}`;
         
-        // Save the task to the DB first
-        await db.insert(syncTasks).values({
-          id: taskId,
-          type: task.type,
-          payload: task.payload,
-          timestamp: task.timestamp ? new Date(task.timestamp) : new Date(),
-          status: 'PENDING',
-        });
+        // Idempotency guard: a retry of an already resolved task must never apply it twice.
+        const existingTask = await db.select().from(syncTasks).where(eq(syncTasks.id, taskId));
+        if (existingTask.length > 0 && existingTask[0].status === 'RESOLVED') {
+          results.push({ taskId, status: 'RESOLVED', duplicate: true });
+          continue;
+        }
+        if (existingTask.length === 0) {
+          await db.insert(syncTasks).values({
+            id: taskId,
+            type: task.type,
+            payload: task.payload,
+            timestamp: task.timestamp ? new Date(task.timestamp) : new Date(),
+            status: 'PENDING',
+          });
+        } else {
+          await db.update(syncTasks).set({ status: 'PENDING' }).where(eq(syncTasks.id, taskId));
+        }
 
         // Run conflict resolution rules
         try {
@@ -145,6 +154,35 @@ router.post('/session/sync', requireAuth(), async (req, res) => {
             } else if (task.type === 'CUSTOMER_UPDATE') {
               const cust = task.payload;
               await tx.update(customers).set(cust).where(eq(customers.id, cust.id));
+              await tx.update(syncTasks).set({ status: 'RESOLVED' }).where(eq(syncTasks.id, taskId));
+              return { taskId, status: 'RESOLVED' };
+
+            } else if (task.type === 'PRODUCT_CREATE' || task.type === 'PRODUCT_UPDATE') {
+              const product = task.payload;
+              if (!product || !product.id || !product.name || !product.barcode) {
+                throw new Error('INVALID_PRODUCT_PAYLOAD');
+              }
+              await tx.insert(products).values(product).onConflictDoUpdate({
+                target: products.id,
+                set: {
+                  name: product.name,
+                  barcode: product.barcode,
+                  category: product.category,
+                  sku: product.sku,
+                  imageUrl: product.imageUrl ?? null,
+                  priceBuy: product.priceBuy,
+                  priceSell: product.priceSell,
+                  priceWholesale: product.priceWholesale ?? null,
+                  stock: product.stock,
+                  minStock: product.minStock,
+                  unit: product.unit,
+                  supplierId: product.supplierId ?? null,
+                  responsibleEmployeeId: product.responsibleEmployeeId ?? null,
+                  originalPriceSell: product.originalPriceSell ?? null,
+                  isPromo: product.isPromo ?? false,
+                  promoLabel: product.promoLabel ?? null,
+                }
+              });
               await tx.update(syncTasks).set({ status: 'RESOLVED' }).where(eq(syncTasks.id, taskId));
               return { taskId, status: 'RESOLVED' };
             }

@@ -1393,7 +1393,11 @@ function AppContent() {
       alert('Ошибка: Не удается синхронизировать! Сначала включите Интернет-соединение.');
       return;
     }
-    const tasksToSync = syncQueue.filter(task => includeConflicts || task.status !== 'CONFLICT');
+    const firstConflictIndex = syncQueue.findIndex(task => task.status === 'CONFLICT');
+    const tasksBeforeConflict = firstConflictIndex >= 0 ? syncQueue.slice(0, firstConflictIndex) : syncQueue;
+    const tasksToSync = includeConflicts
+      ? syncQueue
+      : tasksBeforeConflict.filter(task => task.status !== 'CONFLICT');
     if (tasksToSync.length === 0) {
       if (syncQueue.length > 0) setSyncLogs(prev => [...prev, 'Есть конфликты, требующие ручной проверки. Автоматическая повторная отправка остановлена.']);
       else alert('Справка: Локальная очередь пуста.');

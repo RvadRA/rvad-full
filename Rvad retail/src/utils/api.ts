@@ -268,6 +268,12 @@ export const api = {
         body: JSON.stringify(data)
       });
     },
+    update(id: string, data: Pick<BusinessExpense, 'category' | 'amount' | 'date' | 'notes'>): Promise<BusinessExpense> {
+      return apiRequest<BusinessExpense>(`/api/expenses/${id}`, {
+        method: 'PUT',
+        body: JSON.stringify(data)
+      });
+    },
     delete(id: string): Promise<void> {
       return apiRequest<void>(`/api/expenses/${id}`, {
         method: 'DELETE'

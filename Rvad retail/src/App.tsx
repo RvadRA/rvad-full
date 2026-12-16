@@ -1212,12 +1212,18 @@ function AppContent() {
     const cached = queryClient.getQueryData<BusinessExpense[]>(['expenses']) || expenses;
     const existing = cached.find(item => item.id === id);
     if (!existing) throw new Error('Расход не найден в локальном списке.');
+    if (!Number.isSafeInteger(amount) || amount <= 0 || !date) throw new Error('Укажите корректную сумму и дату.');
     const updatedExpense: BusinessExpense = { ...existing, category, amount, date, notes };
     if (!isOnline) {
       await createOfflineSyncTask('EXPENSE_UPDATE', updatedExpense, new Date().toISOString());
     } else {
-      await api.expenses.delete(id);
-      await api.expenses.create(updatedExpense);
+      try {
+        await api.expenses.update(id, { category, amount, date, notes });
+      } catch (error) {
+        // Keep the original ID so retrying the update cannot create a duplicate expense.
+        await createOfflineSyncTask('EXPENSE_UPDATE', updatedExpense, new Date().toISOString());
+        console.warn('Expense update deferred to offline sync:', error);
+      }
     }
     const updated = cached.map(item => item.id === id ? updatedExpense : item);
     await putOfflineRecord('expenses', updated);
@@ -1230,7 +1236,12 @@ function AppContent() {
     if (!isOnline) {
       await createOfflineSyncTask('EXPENSE_DELETE', { id }, new Date().toISOString());
     } else {
-      await api.expenses.delete(id);
+      try {
+        await api.expenses.delete(id);
+      } catch (error) {
+        await createOfflineSyncTask('EXPENSE_DELETE', { id }, new Date().toISOString());
+        console.warn('Expense deletion deferred to offline sync:', error);
+      }
     }
     const updated = cached.filter(item => item.id !== id);
     await putOfflineRecord('expenses', updated);

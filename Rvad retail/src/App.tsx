@@ -1212,6 +1212,9 @@ function AppContent() {
     date: string,
     notes?: string
   ) => {
+    if (!Number.isSafeInteger(amount) || amount <= 0 || !/^\\d{4}-\\d{2}-\\d{2}$/.test(date)) {
+      throw new Error('Укажите корректную положительную сумму и дату расхода.');
+    }
     const timestamp = new Date().toISOString();
     const expense: BusinessExpense = {
       id: `exp-${typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`}`,
@@ -1410,7 +1413,7 @@ function AppContent() {
             createdAt: task.timestamp,
             status,
             attempts: (attemptsById.get(task.id) || 0) + 1,
-            ...(lastError ? { lastError } : {}),
+            lastError,
           });
           return { ...task, status, attempts: (attemptsById.get(task.id) || 0) + 1, ...(lastError ? { lastError } : {}) } as SyncTask;
         }));

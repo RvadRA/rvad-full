@@ -671,6 +671,10 @@ function AppContent() {
       task = await createOfflineSyncTask(type, payload, timestamp);
       if (!isOnline) return false;
 
+      // Preserve FIFO ordering: never send a newer operation ahead of older queued work.
+      const queuedTasks = await getOfflineQueue();
+      if (queuedTasks.some(item => item.id !== task!.id)) return false;
+
       const response = await api.sync.sessionSync([task]);
       const result = response.tasksResults?.find(item => item.taskId === task!.id);
       if (result?.status === 'RESOLVED') {

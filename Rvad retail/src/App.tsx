@@ -350,13 +350,19 @@ function AppContent() {
     queryFn: async () => {
       try {
         const fresh = await api.employees.list();
-        await putOfflineRecord('employees', fresh);
+        const signedInEmployee = fresh.find(employee => employee.id === currentUserId);
+        if (signedInEmployee) {
+          await putOfflineRecord('retail_current_employee', signedInEmployee);
+          localStorage.setItem('retail_current_employee', JSON.stringify(signedInEmployee));
+        }
         return fresh;
       } catch (error) {
-        const cached = await getOfflineRecord<Employee[]>('employees');
-        if (cached?.length) return cached;
-        const cachedSessionEmployee = await getOfflineRecord<Employee>('retail_current_employee');
-        if (cachedSessionEmployee) return [cachedSessionEmployee];
+        try {
+          const cachedSessionEmployee = await getOfflineRecord<Employee>('retail_current_employee');
+          if (cachedSessionEmployee) return [cachedSessionEmployee];
+        } catch (storageError) {
+          console.warn('Профиль сотрудника в IndexedDB недоступен:', storageError);
+        }
         try {
           const localEmployee = localStorage.getItem('retail_current_employee');
           if (localEmployee) return [JSON.parse(localEmployee) as Employee];
@@ -468,12 +474,6 @@ function AppContent() {
               // Keep the authenticated employee available after app/browser/device restart.
 
               try {
-
-                const cachedEmployees = await getOfflineRecord<Employee[]>('employees') || [];
-
-                const offlineEmployees = [...cachedEmployees.filter(employee => employee.id !== res.employee.id), res.employee];
-
-                await putOfflineRecord('employees', offlineEmployees);
 
                 await putOfflineRecord('retail_current_employee', res.employee);
 
@@ -1631,9 +1631,8 @@ function AppContent() {
             // The first owner setup is also an authenticated session and must
             // survive an offline restart just like a regular employee login.
             try {
-              await putOfflineRecord('retail_current_employee', result.employee);
-              await putOfflineRecord('employees', [result.employee]);
               localStorage.setItem('retail_current_employee', JSON.stringify(result.employee));
+              await putOfflineRecord('retail_current_employee', result.employee);
             } catch (error) {
               console.warn('Не удалось сохранить профиль владельца для офлайн-восстановления:', error);
             }
@@ -1667,12 +1666,6 @@ function AppContent() {
                 // Keep the authenticated employee available after app/browser/device restart.
 
                 try {
-
-                  const cachedEmployees = await getOfflineRecord<Employee[]>('employees') || [];
-
-                  const offlineEmployees = [...cachedEmployees.filter(employee => employee.id !== res.employee.id), res.employee];
-
-                  await putOfflineRecord('employees', offlineEmployees);
 
                   await putOfflineRecord('retail_current_employee', res.employee);
 

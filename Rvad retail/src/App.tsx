@@ -6,6 +6,7 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { QueryClient, QueryClientProvider, useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api, apiTokenManager } from './utils/api';
+import { getOfflineRecord, putOfflineRecord, enqueueOfflineTask } from './utils/offlineStorage';
 import {
   UserRole,
   Product,
@@ -132,7 +133,15 @@ function AppContent() {
   }, [currentTheme]);
 
   // Connection State (Simulated network latency / toggling)
-  const [isOnline, setIsOnline] = useState<boolean>(true);
+  const [isOnline, setIsOnline] = useState<boolean>(() => typeof navigator === 'undefined' ? true : navigator.onLine);
+
+  useEffect(() => {
+    const goOnline = () => setIsOnline(true);
+    const goOffline = () => setIsOnline(false);
+    window.addEventListener('online', goOnline);
+    window.addEventListener('offline', goOffline);
+    return () => { window.removeEventListener('online', goOnline); window.removeEventListener('offline', goOffline); };
+  }, []);
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
 
   // Telegram Toast State
@@ -168,7 +177,17 @@ function AppContent() {
   // React Query server-state definitions
   const { data: products = [] } = useQuery<Product[]>({
     queryKey: ['products'],
-    queryFn: () => api.products.list(),
+    queryFn: async () => {
+      try {
+        const fresh = await api.products.list();
+        await putOfflineRecord('products', fresh);
+        return fresh;
+      } catch (error) {
+        const cached = await getOfflineRecord<Product[]>('products');
+        if (cached) return cached;
+        throw error;
+      }
+    },
     enabled: !!currentUserId
   });
 
@@ -641,10 +660,56 @@ function AppContent() {
     }
   };
 
+  const createProductSyncTask = async (type: 'PRODUCT_CREATE' | 'PRODUCT_UPDATE', product: Product) => {
+    const task: SyncTask = {
+      id: typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `product-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+      type, payload: product, timestamp: new Date().toISOString(), status: 'PENDING'
+    };
+    await enqueueOfflineTask({ ...task, createdAt: task.timestamp, status: 'PENDING', attempts: 0 });
+    setSyncQueue(prev => [...prev.filter(item => item.id !== task.id), task]);
+  };
+
+  const handleAddProduct = async (productData: Omit<Product, 'id'> & { id?: string }) => {
+    const product: Product = {
+      ...productData,
+      id: productData.id || (typeof crypto !== 'undefined' && 'randomUUID' in crypto ? `prod-${crypto.randomUUID()}` : `prod-${Date.now()}-${Math.random().toString(36).slice(2)}`)
+    };
+    const current = queryClient.getQueryData<Product[]>(['products']) || products;
+    const next = [...current.filter(item => item.id !== product.id), product];
+    await putOfflineRecord('products', next);
+    queryClient.setQueryData(['products'], next);
+    if (isOnline) {
+      try {
+        await api.products.create(product);
+        queryClient.invalidateQueries({ queryKey: ['products'] });
+        queryClient.invalidateQueries({ queryKey: ['auditLogs'] });
+        return product;
+      } catch (error) {
+        if (typeof navigator !== 'undefined' && navigator.onLine) throw error;
+      }
+    }
+    await createProductSyncTask('PRODUCT_CREATE', product);
+    setSyncLogs(prev => [...prev, `[ОФЛАЙН] Товар «${product.name}» сохранён на устройстве и ожидает синхронизации. Фото можно добавить после восстановления интернета.`]);
+    return product;
+  };
+
   const handleUpdateProduct = async (updatedProduct: Product) => {
-    await api.products.update(updatedProduct.id, updatedProduct);
-    queryClient.invalidateQueries({ queryKey: ['products'] });
-    queryClient.invalidateQueries({ queryKey: ['auditLogs'] });
+    const current = queryClient.getQueryData<Product[]>(['products']) || products;
+    const next = current.map(item => item.id === updatedProduct.id ? updatedProduct : item);
+    await putOfflineRecord('products', next);
+    queryClient.setQueryData(['products'], next);
+    if (isOnline) {
+      try {
+        await api.products.update(updatedProduct.id, updatedProduct);
+        queryClient.invalidateQueries({ queryKey: ['products'] });
+        queryClient.invalidateQueries({ queryKey: ['auditLogs'] });
+        return;
+      } catch (error) {
+        if (typeof navigator !== 'undefined' && navigator.onLine) throw error;
+      }
+    }
+    await createProductSyncTask('PRODUCT_UPDATE', updatedProduct);
+    setSyncLogs(prev => [...prev, `[ОФЛАЙН] Изменения товара «${updatedProduct.name}» сохранены на устройстве и ожидают синхронизации.`]);
   };
 
   const handleCorrectStock = async (
@@ -1699,15 +1764,7 @@ function AppContent() {
               onEditCategory={handleEditCategory}
               onDeleteCategory={handleDeleteCategory}
               onDeleteProduct={handleDeleteProduct}
-              onAddProduct={async (p) => {
-                try {
-                  await api.products.create(p);
-                  queryClient.invalidateQueries({ queryKey: ['products'] });
-                  addAuditLog('Товар внесен', `Кладовщик внес в каталог новый товар '${p.name}' со штрихкодом ${p.barcode}.`);
-                } catch (err: any) {
-                  alert(`Ошибка при внесении товара: ${err.message}`);
-                }
-              }}
+              onAddProduct={handleAddProduct}
             />
           )}
 
@@ -1739,17 +1796,7 @@ function AppContent() {
                 // If supplier debt is incremented automatically
                 await handleRestockFromSupplier(productId, qty, price, supplierId, isCredit);
               }}
-              onAddProduct={async (p: any) => {
-                try {
-                  const created = await api.products.create(p);
-                  queryClient.invalidateQueries({ queryKey: ['products'] });
-                  addAuditLog('Товар внесен из накладной', `Кладовщик импортировал товар '${p.name}' со штрихкодом ${p.barcode}.`);
-                  return created;
-                } catch (err: any) {
-                  alert(`Ошибка при импорте товара: ${err.message}`);
-                  throw err;
-                }
-              }}
+              onAddProduct={handleAddProduct}
               categories={categories}
               onAddCategory={handleInteractivelyAddCategory}
               onUpdateProduct={handleUpdateProduct}

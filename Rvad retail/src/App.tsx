@@ -6,7 +6,7 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { QueryClient, QueryClientProvider, useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api, apiTokenManager } from './utils/api';
-import { getOfflineRecord, putOfflineRecord, enqueueOfflineTask } from './utils/offlineStorage';
+import { getOfflineRecord, putOfflineRecord, enqueueOfflineTask, getOfflineQueue, removeOfflineTask } from './utils/offlineStorage';
 import {
   UserRole,
   Product,
@@ -172,7 +172,26 @@ function AppContent() {
 
   useEffect(() => {
     localStorage.setItem('retail_sync_queue', JSON.stringify(syncQueue));
+    syncQueue.forEach(task => {
+      enqueueOfflineTask({ ...task, createdAt: task.timestamp, status: 'PENDING', attempts: 0 }).catch(error => {
+        console.error('Не удалось сохранить задачу синхронизации в IndexedDB:', error);
+      });
+    });
   }, [syncQueue]);
+
+  useEffect(() => {
+    getOfflineQueue().then(tasks => {
+      if (tasks.length) {
+        setSyncQueue(current => {
+          const merged = new Map(current.map(task => [task.id, task]));
+          tasks.forEach(task => {
+            if (task.status !== 'RESOLVED') merged.set(task.id, { id: task.id, type: task.type, payload: task.payload, timestamp: task.createdAt, status: task.status === 'CONFLICT' ? 'CONFLICT' : 'PENDING' } as SyncTask);
+          });
+          return Array.from(merged.values());
+        });
+      }
+    }).catch(error => console.error('Не удалось восстановить очередь IndexedDB:', error));
+  }, []);
 
   // React Query server-state definitions
   const { data: products = [] } = useQuery<Product[]>({
@@ -918,12 +937,17 @@ function AppContent() {
     try {
       const res = await api.sync.sessionSync(syncQueue);
       if (res.ok) {
-        setSyncQueue([]);
+        const results = Array.isArray(res.tasksResults) ? res.tasksResults : [];
+        const resolvedIds = new Set(results.filter((item: any) => item.status === 'RESOLVED').map((item: any) => item.taskId));
+        const unresolved = syncQueue.filter(task => !resolvedIds.has(task.id));
+        await Promise.all(Array.from(resolvedIds).map(id => removeOfflineTask(id)));
+        setSyncQueue(unresolved);
         setIsSyncing(false);
+        const failedCount = unresolved.length;
         setSyncLogs(prev => [
           ...prev,
-          '✅ ВСЕ ЛОКАЛЬНЫЕ ДАННЫЕ УСПЕШНО СИНХРОНИЗИРОВАНЫ!',
-          'Складские остатки и начисления долгов скорректированы.'
+          `Синхронизация завершена: подтверждено сервером ${resolvedIds.size} задач.`,
+          ...(failedCount ? [`⚠️ Осталось задач без подтверждения: ${failedCount}. Они сохранены на устройстве и требуют повторной попытки или разрешения конфликта.`] : ['✅ Очередь синхронизации полностью обработана.'])
         ]);
         queryClient.invalidateQueries();
       }

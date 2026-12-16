@@ -153,7 +153,7 @@ export interface SecurityAuditLog {
 
 export interface SyncTask {
   id: string;
-  type: 'SALE_TRANSACTION' | 'DEBT_PAYMENT' | 'STOCK_CORRECTION' | 'CUSTOMER_UPDATE' | 'PRODUCT_CREATE' | 'PRODUCT_UPDATE';
+  type: 'SALE_TRANSACTION' | 'DEBT_PAYMENT' | 'STOCK_CORRECTION' | 'EXPENSE_CREATE' | 'CUSTOMER_UPDATE' | 'PRODUCT_CREATE' | 'PRODUCT_UPDATE';
   payload: any;
   timestamp: string;
   status: 'PENDING' | 'RESOLVED' | 'CONFLICT';

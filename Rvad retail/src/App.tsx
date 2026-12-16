@@ -1148,7 +1148,13 @@ function AppContent() {
       try {
         if (!isOnline) throw new Error('OFFLINE');
         await api.categories.create(newCat);
-      } catch {
+      } catch (error: any) {
+        if (error?.status && error.status < 500) {
+          queryClient.setQueryData(['categories'], current);
+          await putOfflineRecord('categories', current);
+          alert(`Не удалось сохранить категорию: ${error.message}`);
+          return;
+        }
         await createOfflineSyncTask('CATEGORY_CREATE', newCat);
       }
       queryClient.invalidateQueries({ queryKey: ['auditLogs'] });

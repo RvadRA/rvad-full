@@ -221,7 +221,17 @@ function AppContent() {
 
   const { data: categories = [] } = useQuery<Category[]>({
     queryKey: ['categories'],
-    queryFn: async () => {\n      try {\n        const fresh = await api.categories.list();\n        await putOfflineRecord('categories', fresh);\n        return fresh;\n      } catch (error) {\n        const cached = await getOfflineRecord<Category[]>('categories');\n        if (cached) return cached;\n        throw error;\n      }\n    },
+    queryFn: async () => {
+      try {
+        const fresh = await api.categories.list();
+        await putOfflineRecord('categories', fresh);
+        return fresh;
+      } catch (error) {
+        const cached = await getOfflineRecord<Category[]>('categories');
+        if (cached) return cached;
+        throw error;
+      }
+    },
     enabled: !!currentUserId
   });
 

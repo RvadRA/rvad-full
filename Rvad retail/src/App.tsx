@@ -203,6 +203,8 @@ function AppContent() {
           payload: task.payload,
           timestamp: task.createdAt,
           status: task.status === 'CONFLICT' ? 'CONFLICT' : 'PENDING',
+          attempts: task.attempts,
+          lastError: task.lastError,
         } as SyncTask);
       });
       setSyncQueue(Array.from(merged.values()));
@@ -706,7 +708,12 @@ function AppContent() {
         attempts: previousAttempts + 1,
         lastError: result?.error || 'Сервер не подтвердил выполнение операции.',
       });
-      setSyncQueue(previous => previous.map(item => item.id === task!.id ? { ...item, status } : item));
+      setSyncQueue(previous => previous.map(item => item.id === task!.id ? {
+        ...item,
+        status,
+        attempts: previousAttempts + 1,
+        lastError: result?.error || 'Сервер не подтвердил выполнение операции.',
+      } : item));
       return false;
     } catch (error: any) {
       if (task) {
@@ -1384,7 +1391,7 @@ function AppContent() {
             attempts: (attemptsById.get(task.id) || 0) + 1,
             ...(lastError ? { lastError } : {}),
           });
-          return { ...task, status } as SyncTask;
+          return { ...task, status, attempts: (attemptsById.get(task.id) || 0) + 1, ...(lastError ? { lastError } : {}) } as SyncTask;
         }));
 
       const unresolvedById = new Map(updatedUnresolved.map(task => [task.id, task]));

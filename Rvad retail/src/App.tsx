@@ -478,6 +478,7 @@ function AppContent() {
 
   // Background AI Inventory Analysis
   useEffect(() => {
+    if (!isOnline) return;
     const lastForecast = localStorage.getItem('last_auto_ai_forecast');
     const today = new Date().toDateString();
 
@@ -487,15 +488,21 @@ function AppContent() {
       }, 5000);
       return () => clearTimeout(timer);
     }
-  }, [currentUserId]);
+  }, [currentUserId, isOnline]);
 
   const handleAutoAiForecast = async (today: string) => {
+    if (!isOnline) {
+      setSyncLogs(prev => [...prev, '[ONLINE ONLY] ИИ-прогноз доступен после восстановления интернета.']);
+      return;
+    }
     try {
       await api.ai.forecast(sales, products, undefined, true);
       localStorage.setItem('last_auto_ai_forecast', today);
       console.log('Daily AI Inventory Forecast completed automatically.');
-    } catch (e) {
-      console.error('Auto AI Forecast failed:', e);
+    } catch (error: any) {
+      console.error('Auto AI Forecast failed:', error);
+      setSyncLogs(prev => [...prev, `[ONLINE ONLY] ИИ-прогноз не выполнен: ${error.message || 'нет соединения с сервером'}.`]);
+      setTelegramToast({ message: 'ИИ-прогноз требует подключения к интернету и серверу.', type: 'OFFLINE' });
     }
   };
 
@@ -529,6 +536,11 @@ function AppContent() {
   }, [currentUserId, employees, activeTab]);
 
   const sendTelegramNotification = async (message: string) => {
+    if (!isOnline) {
+      setSyncLogs(prev => [...prev, '[ONLINE ONLY] Telegram-уведомление не отправлено: требуется интернет.']);
+      setTelegramToast({ message: 'Telegram-уведомления доступны только при подключении к интернету.', type: 'OFFLINE' });
+      return;
+    }
     try {
       const owners = employees.filter(e => e.role === UserRole.OWNER && e.telegramChatId);
       if (owners.length === 0) return;
@@ -538,8 +550,10 @@ function AppContent() {
       for (const chatId of uniqueChatIds) {
         await api.telegram.send(chatId, message, 'internal');
       }
-    } catch (e) {
-      console.error("Failed to send telegram notification:", e);
+    } catch (error: any) {
+      console.error("Failed to send telegram notification:", error);
+      setSyncLogs(prev => [...prev, `[ONLINE ONLY] Ошибка отправки Telegram: ${error.message || 'сервер недоступен'}.`]);
+      setTelegramToast({ message: 'Не удалось отправить Telegram-уведомление. Проверьте подключение.', type: 'OFFLINE' });
     }
   };
 

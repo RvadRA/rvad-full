@@ -41,8 +41,13 @@ router.post('/', requireAuth(), async (req, res) => {
       timestamp,
     };
     
-    await db.insert(businessExpenses).values(newExpense);
-    return res.json(newExpense);
+    const inserted = await db.insert(businessExpenses).values(newExpense)
+      .onConflictDoNothing({ target: businessExpenses.id })
+      .returning();
+    if (inserted.length > 0) return res.json(inserted[0]);
+    const existing = await db.select().from(businessExpenses).where(eq(businessExpenses.id, id));
+    if (existing.length === 0) return res.status(409).json({ error: 'Expense ID conflict.' });
+    return res.json(existing[0]);
   } catch (error: any) {
     return res.status(500).json({ error: error.message });
   }

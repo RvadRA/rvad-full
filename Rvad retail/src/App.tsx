@@ -1049,21 +1049,27 @@ function AppContent() {
   const makeLocalId = (prefix: string) => `${prefix}-${typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`}`;
 
   const handleAddCustomer = async (custData: Omit<Customer, 'id' | 'debt'>) => {
-    const customer: Customer = { ...custData, id: makeLocalId('cust'), debt: 0 };
+    const { password, ...safeCustomerData } = custData;
+    const customer: Customer = { ...safeCustomerData, id: makeLocalId('cust'), debt: 0 };
     const current = queryClient.getQueryData<Customer[]>(['customers']) || customers;
     const next = [...current, customer];
     await putOfflineRecord('customers', next);
     queryClient.setQueryData(['customers'], next);
     try {
       if (!isOnline) throw new Error('OFFLINE');
-      await api.customers.create(customer);
+      await api.customers.create({ ...customer, ...(password ? { password } : {}) });
     } catch (error: any) {
       if (error?.status && error.status < 500) {
         await putOfflineRecord('customers', current);
         queryClient.setQueryData(['customers'], current);
         throw error;
       }
+      // Never persist a storefront password in IndexedDB/localStorage sync queues.
+      // If offline, the profile is created first and the password can be set online later.
       await createOfflineSyncTask('CUSTOMER_CREATE', customer);
+      if (password) {
+        setTelegramToast({ message: 'Клиент сохранён без пароля. Пароль для онлайн-кабинета можно задать после восстановления интернета.', type: 'OFFLINE' });
+      }
     }
     queryClient.invalidateQueries({ queryKey: ['auditLogs'] });
   };

@@ -308,8 +308,8 @@ export default function POS({ products, customers, sales, isOnline, onAddTransac
         <div class="divider"></div>
 
         <div class="center" style="font-size: 9px; line-height: 1.5;">
-          ФП: 9942398402 | ФД: 10423<br>
-          ОФД ПРОВЕДЕНО СИСТЕМОЙ RETAILOS<br>
+          ЧЕК RETAILOS — НЕ ЯВЛЯЕТСЯ ФИСКАЛЬНЫМ ДОКУМЕНТОМ<br>
+          ${sale.synced === false ? 'ЛОКАЛЬНЫЙ ЧЕК: ОЖИДАЕТ СИНХРОНИЗАЦИИ' : 'Продажа сохранена в RetailOS'}<br>
           *** СПАСИБО ЗА ПОКУПКУ! ***
         </div>
       </body>
@@ -1941,17 +1941,20 @@ export default function POS({ products, customers, sales, isOnline, onAddTransac
               </p>
             </div>
 
-            {/* Simulated Fiscal QR Code */}
-            <div className="flex flex-col items-center justify-center space-y-1 bg-[#161920] py-3 rounded-2xl border border-slate-800">
-              <QrCode className="w-16 h-16 text-slate-400" />
-              <span className="text-[8px] font-mono text-slate-500">ФП: 9942398402 | ФД: 10423</span>
-              <span className="text-[9px] text-blue-400 font-bold tracking-wider uppercase font-mono">ОФД ПРОВЕДЕНО</span>
+            <div className="flex flex-col items-center justify-center space-y-1 bg-[#161920] py-3 px-3 rounded-2xl border border-slate-800 text-center">
+              <Receipt className="w-10 h-10 text-slate-400" />
+              <span className="text-[9px] font-bold text-slate-300">ЧЕК RETAILOS</span>
+              <span className="text-[9px] text-amber-300">Не является фискальным документом</span>
+              {receiptToShow.synced === false && (
+                <span className="text-[9px] text-amber-400 font-bold">Сохранён локально — ожидает синхронизации</span>
+              )}
             </div>
 
             <div className="flex gap-2">
               <button
                 onClick={() => {
-                  alert('Имитация: Печать чека на Bluetooth-термопринтер 58мм завершена успешно!');
+                  const customerName = customers.find(customer => customer.id === receiptToShow.customerId)?.name || '';
+                  handleIframePrint(buildThermalReceiptHTML(receiptToShow, cashierName, customerName));
                   setReceiptToShow(null);
                 }}
                 className="flex-1 py-1.5 bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-xl text-xs flex items-center justify-center gap-1.5 cursor-pointer"

@@ -185,7 +185,7 @@ function AppContent() {
         setSyncQueue(current => {
           const merged = new Map(current.map(task => [task.id, task]));
           tasks.forEach(task => {
-            if (task.status !== 'RESOLVED') merged.set(task.id, { id: task.id, type: task.type, payload: task.payload, timestamp: task.createdAt, status: task.status === 'CONFLICT' ? 'CONFLICT' : 'PENDING' } as SyncTask);
+            merged.set(task.id, { id: task.id, type: task.type as SyncTask['type'], payload: task.payload, timestamp: task.createdAt, status: task.status === 'CONFLICT' ? 'CONFLICT' : 'PENDING' } as SyncTask);
           });
           return Array.from(merged.values());
         });

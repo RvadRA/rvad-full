@@ -879,6 +879,15 @@ export default function POS({ products, customers, sales, isOnline, onAddTransac
     const paidCard = paymentMethod === 'CARD' ? Number(cardAmountStr) || finalPrice : paymentMethod === 'SPLIT' ? Number(cardAmountStr) || 0 : 0;
     const paidD = paymentMethod === 'DEBT' ? finalPrice : 0;
 
+    if (![paidC, paidCard, paidD].every(value => Number.isSafeInteger(value) && value >= 0)) {
+      alert('Ошибка: суммы оплаты должны быть целыми положительными числами.');
+      return;
+    }
+    if (paymentMethod === 'SPLIT' && paidC + paidCard !== finalPrice) {
+      alert(`Ошибка: сумма наличной и безналичной оплаты должна равняться итогу чека (${finalPrice} руб.).`);
+      return;
+    }
+
     // Check if customer limits are valid for Debt payment
     if (paymentMethod === 'DEBT' && !selectedCustomerId) {
       alert('Ошибка: Для оформления продажи в КРЕДИТ необходимо выбрать клиента из списка CRM!');

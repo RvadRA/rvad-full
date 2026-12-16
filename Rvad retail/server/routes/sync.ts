@@ -90,11 +90,17 @@ router.post('/session/sync', requireAuth(), async (req, res) => {
           const resolveResult = await db.transaction(async (tx) => {
             if (task.type === 'SALE_TRANSACTION') {
               const sale = task.payload;
-              if (!sale?.id || !Array.isArray(sale.items) || sale.items.length === 0) {
+              const saleTotals = [sale?.totalPriceBuy, sale?.totalBeforeDiscount, sale?.totalDiscount, sale?.finalPrice, sale?.paidCash ?? 0, sale?.paidCard ?? 0, sale?.paidDebt ?? 0];
+              if (!sale?.id || !Array.isArray(sale.items) || sale.items.length === 0 ||
+                  !['CASH', 'CARD', 'DEBT', 'SPLIT'].includes(sale.paymentMethod) ||
+                  saleTotals.some(value => !Number.isSafeInteger(value) || value < 0)) {
                 throw new Error('INVALID_SALE_TRANSACTION_PAYLOAD');
               }
               for (const item of sale.items) {
-                if (!item?.productId || !Number.isSafeInteger(item.quantity) || item.quantity <= 0) {
+                if (!item?.productId || !Number.isSafeInteger(item.quantity) || item.quantity <= 0 ||
+                    !Number.isSafeInteger(item.priceBuy) || item.priceBuy < 0 ||
+                    !Number.isSafeInteger(item.priceSell) || item.priceSell < 0 ||
+                    !Number.isFinite(item.discountPercent) || item.discountPercent < 0 || item.discountPercent > 100) {
                   throw new Error('INVALID_SALE_ITEM_PAYLOAD');
                 }
               }

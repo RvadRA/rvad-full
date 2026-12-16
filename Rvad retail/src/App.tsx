@@ -1212,7 +1212,7 @@ function AppContent() {
     date: string,
     notes?: string
   ) => {
-    if (!Number.isSafeInteger(amount) || amount <= 0 || !/^\\d{4}-\\d{2}-\\d{2}$/.test(date)) {
+    if (!Number.isSafeInteger(amount) || amount <= 0 || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
       throw new Error('Укажите корректную положительную сумму и дату расхода.');
     }
     const timestamp = new Date().toISOString();

@@ -134,10 +134,19 @@ router.post('/session/sync', requireAuth(), async (req, res) => {
               // Atomic increment prevents concurrent sales from overwriting each other's debt.
               if (sale.customerId && (sale.paymentMethod === 'DEBT' || sale.paidDebt > 0)) {
                 const addDebt = sale.paymentMethod === 'DEBT' ? sale.finalPrice : sale.paidDebt;
-                if (Number.isFinite(addDebt) && addDebt > 0) {
-                  await tx.update(customers)
+                if (!Number.isSafeInteger(addDebt) || addDebt < 0) throw new Error('INVALID_SALE_DEBT_AMOUNT');
+                if (addDebt > 0) {
+                  const customer = await tx.select({ debt: customers.debt, debtLimit: customers.debtLimit })
+                    .from(customers).where(eq(customers.id, sale.customerId));
+                  if (customer.length === 0) throw new Error('CUSTOMER_NOT_FOUND');
+                  if (customer[0].debt + addDebt > customer[0].debtLimit) {
+                    throw new Error('DEBT_LIMIT_EXCEEDED');
+                  }
+                  const updatedCustomer = await tx.update(customers)
                     .set({ debt: sql`${customers.debt} + ${addDebt}` })
-                    .where(eq(customers.id, sale.customerId));
+                    .where(sql`${customers.id} = ${sale.customerId} AND ${customers.debt} + ${addDebt} <= ${customers.debtLimit}`)
+                    .returning({ id: customers.id });
+                  if (updatedCustomer.length === 0) throw new Error('DEBT_LIMIT_EXCEEDED');
                 }
               }
 

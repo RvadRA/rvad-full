@@ -12,13 +12,6 @@ router.get('/', requireAuth(), async (req, res) => {
     const list = await db.select().from(debtPayments);
     return res.json(list);
   } catch (error: any) {
-    // Handle a concurrent retry after another request committed the same payment ID.
-    const committedPayment = id
-      ? await db.select().from(debtPayments).where(eq(debtPayments.id, id)).catch(() => [])
-      : [];
-    if (committedPayment.length > 0) {
-      return res.json(committedPayment[0]);
-    }
     return res.status(500).json({ error: error.message });
   }
 });
@@ -84,6 +77,13 @@ router.post('/', requireAuth([UserRole.OWNER, UserRole.ADMIN, UserRole.CASHIER])
 
     return res.json(result);
   } catch (error: any) {
+    // Handle a concurrent retry after another request committed the same payment ID.
+    const committedPayment = id
+      ? await db.select().from(debtPayments).where(eq(debtPayments.id, id)).catch(() => [])
+      : [];
+    if (committedPayment.length > 0) {
+      return res.json(committedPayment[0]);
+    }
     return res.status(500).json({ error: error.message });
   }
 });

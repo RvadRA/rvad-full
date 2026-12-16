@@ -826,9 +826,11 @@ function AppContent() {
 
     if (type === 'SALE' && newStock < oldStock) {
       const soldQty = oldStock - newStock;
-      const saleId = `sale-rev-${Math.floor(1000 + Math.random() * 9000)}`;
-      await api.sales.checkout({
+      const saleId = `sale-rev-${typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`}`;
+      const timestamp = new Date().toISOString();
+      const sale: SaleTransaction = {
         id: saleId,
+        timestamp,
         cashierName: `${roleDisplay} ${currentName} (Ревизия)`,
         items: [{
           productId: product.id,
@@ -845,10 +847,50 @@ function AppContent() {
         paymentMethod: 'CASH',
         paidCash: product.priceSell * soldQty,
         paidCard: 0,
-        paidDebt: 0
-      });
+        paidDebt: 0,
+        synced: false,
+      };
+      if (isOnline) {
+        try {
+          await api.sales.checkout(sale);
+        } catch {
+          await createOfflineSyncTask('SALE_TRANSACTION', sale, timestamp);
+        }
+      } else {
+        await createOfflineSyncTask('SALE_TRANSACTION', sale, timestamp);
+      }
+      const cachedSales = queryClient.getQueryData<SaleTransaction[]>(['sales']) || sales;
+      const nextSales = [...cachedSales.filter(item => item.id !== sale.id), sale];
+      await putOfflineRecord('sales', nextSales);
+      queryClient.setQueryData(['sales'], nextSales);
     } else {
-      await api.products.adjustStock(productId, delta, type, notes, currentName);
+      const correction: StockCorrectionLog = {
+        id: `corr-${typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`}`,
+        productId: product.id,
+        productName: product.name,
+        oldStock,
+        newStock,
+        type,
+        timestamp: new Date().toISOString(),
+        notes,
+        cashierName: currentName,
+      };
+      if (isOnline) {
+        try {
+          await api.products.adjustStock(productId, delta, type, notes, currentName);
+        } catch {
+          await createOfflineSyncTask('STOCK_CORRECTION', correction, correction.timestamp);
+        }
+      } else {
+        await createOfflineSyncTask('STOCK_CORRECTION', correction, correction.timestamp);
+      }
+      const nextProducts = products.map(item => item.id === productId ? { ...item, stock: newStock } : item);
+      await putOfflineRecord('products', nextProducts);
+      queryClient.setQueryData(['products'], nextProducts);
+      const cachedLogs = queryClient.getQueryData<StockCorrectionLog[]>(['correctionLogs']) || correctionLogs;
+      const nextLogs = [...cachedLogs.filter(item => item.id !== correction.id), correction];
+      await putOfflineRecord('correctionLogs', nextLogs);
+      queryClient.setQueryData(['correctionLogs'], nextLogs);
     }
 
     queryClient.invalidateQueries({ queryKey: ['products'] });
@@ -945,8 +987,37 @@ function AppContent() {
     date: string,
     notes?: string
   ) => {
-    await api.expenses.create({ category, amount, date, notes });
-    queryClient.invalidateQueries({ queryKey: ['expenses'] });
+    const timestamp = new Date().toISOString();
+    const expense: BusinessExpense = {
+      id: `exp-${typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`}`,
+      category,
+      amount,
+      date,
+      notes,
+      timestamp,
+    };
+
+    if (isOnline) {
+      try {
+        await api.expenses.create(expense);
+      } catch (error) {
+        // Stable ID makes retry safe if the server committed but the response was lost.
+        await createOfflineSyncTask('EXPENSE_CREATE', expense, timestamp);
+        const cached = queryClient.getQueryData<BusinessExpense[]>(['expenses']) || expenses;
+        const updated = [...cached.filter(item => item.id !== expense.id), expense];
+        await putOfflineRecord('expenses', updated);
+        queryClient.setQueryData(['expenses'], updated);
+        setSyncLogs(prev => [...prev, `[ОФЛАЙН] Расход «${category}» сохранён локально и ожидает синхронизации.`]);
+        return;
+      }
+    } else {
+      await createOfflineSyncTask('EXPENSE_CREATE', expense, timestamp);
+    }
+
+    const cached = queryClient.getQueryData<BusinessExpense[]>(['expenses']) || expenses;
+    const updated = [...cached.filter(item => item.id !== expense.id), expense];
+    await putOfflineRecord('expenses', updated);
+    queryClient.setQueryData(['expenses'], updated);
     queryClient.invalidateQueries({ queryKey: ['auditLogs'] });
   };
 

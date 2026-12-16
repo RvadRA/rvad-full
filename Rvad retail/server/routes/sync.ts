@@ -45,6 +45,19 @@ router.post('/session/sync', requireAuth(), async (req, res) => {
     if (tasks && Array.isArray(tasks)) {
       for (const task of tasks) {
         const taskId = task.id || `task-${Math.floor(1000 + Math.random() * 9000)}`;
+        const role = (req as any).user?.role as UserRole;
+        const adminRoles = [UserRole.OWNER, UserRole.ADMIN];
+        const salesRoles = [...adminRoles, UserRole.CASHIER];
+        const warehouseRoles = [...adminRoles, UserRole.WAREHOUSE];
+        const allowed =
+          (['SALE_TRANSACTION', 'DEBT_PAYMENT'].includes(task.type) && salesRoles.includes(role)) ||
+          (['STOCK_CORRECTION', 'GOODS_RECEIPT', 'PRODUCT_CREATE', 'PRODUCT_UPDATE'].includes(task.type) && warehouseRoles.includes(role)) ||
+          (['CATEGORY_CREATE', 'CATEGORY_UPDATE', 'CATEGORY_DELETE', 'EXPENSE_UPDATE', 'EXPENSE_DELETE', 'CUSTOMER_DELETE', 'SUPPLIER_DELETE'].includes(task.type) && adminRoles.includes(role)) ||
+          (['EXPENSE_CREATE', 'CUSTOMER_CREATE', 'CUSTOMER_UPDATE', 'SUPPLIER_CREATE', 'SUPPLIER_UPDATE'].includes(task.type));
+        if (!allowed) {
+          results.push({ taskId, status: 'CONFLICT', error: 'OPERATION_NOT_ALLOWED_FOR_CURRENT_ROLE' });
+          continue;
+        }
         
         // Idempotency guard: a retry of an already resolved task must never apply it twice.
         const existingTask = await db.select().from(syncTasks).where(eq(syncTasks.id, taskId));

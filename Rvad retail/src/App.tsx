@@ -352,8 +352,8 @@ function AppContent() {
         const fresh = await api.employees.list();
         const signedInEmployee = fresh.find(employee => employee.id === currentUserId);
         if (signedInEmployee) {
-          await putOfflineRecord('retail_current_employee', signedInEmployee);
           localStorage.setItem('retail_current_employee', JSON.stringify(signedInEmployee));
+          await putOfflineRecord('retail_current_employee', signedInEmployee);
         }
         return fresh;
       } catch (error) {

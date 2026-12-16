@@ -48,6 +48,26 @@ router.post('/', requireAuth(), async (req, res) => {
   }
 });
 
+router.put('/:id', requireAuth([UserRole.OWNER, UserRole.ADMIN]), async (req, res) => {
+  const { id } = req.params;
+  const { category, amount, date, notes } = req.body;
+  if (!category || !Number.isSafeInteger(amount) || amount <= 0 || !date) {
+    return res.status(400).json({ error: 'A category, positive whole-number amount and date are required.' });
+  }
+  try {
+    const updated = await db.update(businessExpenses).set({
+      category,
+      amount,
+      date,
+      notes: notes ?? null,
+    }).where(eq(businessExpenses.id, id)).returning();
+    if (updated.length === 0) return res.status(404).json({ error: 'Expense not found.' });
+    return res.json(updated[0]);
+  } catch (error: any) {
+    return res.status(500).json({ error: error.message });
+  }
+});
+
 router.delete('/:id', requireAuth([UserRole.OWNER, UserRole.ADMIN]), async (req, res) => {
   const { id } = req.params;
   try {

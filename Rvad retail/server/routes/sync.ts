@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { db } from '../db/connection';
-import { syncTasks, saleTransactions, products, customers, stockCorrectionLogs, securityAuditLogs, debtPayments, employees } from '../db/schema';
+import { syncTasks, saleTransactions, products, customers, stockCorrectionLogs, securityAuditLogs, debtPayments, employees, businessExpenses } from '../db/schema';
 import { eq } from 'drizzle-orm';
 import { requireAuth } from '../middleware/requireAuth';
 import { UserRole } from '../../src/types';
@@ -139,8 +139,13 @@ router.post('/session/sync', requireAuth(), async (req, res) => {
 
             } else if (task.type === 'STOCK_CORRECTION') {
               const corr = task.payload;
+              if (!corr?.id || !corr.productId || !Number.isFinite(corr.newStock) || corr.newStock < 0) {
+                throw new Error('INVALID_STOCK_CORRECTION_PAYLOAD');
+              }
               const prod = await tx.select().from(products).where(eq(products.id, corr.productId));
-              if (prod.length > 0) {
+              if (prod.length === 0) throw new Error('PRODUCT_NOT_FOUND');
+              const existingLog = await tx.select().from(stockCorrectionLogs).where(eq(stockCorrectionLogs.id, corr.id));
+              if (existingLog.length === 0) {
                 await tx.update(products).set({ stock: corr.newStock }).where(eq(products.id, corr.productId));
                 await tx.insert(stockCorrectionLogs).values({
                   ...corr,
@@ -148,6 +153,21 @@ router.post('/session/sync', requireAuth(), async (req, res) => {
                 });
               }
 
+              await tx.update(syncTasks).set({ status: 'RESOLVED' }).where(eq(syncTasks.id, taskId));
+              return { taskId, status: 'RESOLVED' };
+
+            } else if (task.type === 'EXPENSE_CREATE') {
+              const expense = task.payload;
+              if (!expense?.id || !expense.category || !Number.isFinite(expense.amount) || expense.amount <= 0 || !expense.date) {
+                throw new Error('INVALID_EXPENSE_PAYLOAD');
+              }
+              const existingExpense = await tx.select().from(businessExpenses).where(eq(businessExpenses.id, expense.id));
+              if (existingExpense.length === 0) {
+                await tx.insert(businessExpenses).values({
+                  ...expense,
+                  timestamp: new Date(expense.timestamp || task.timestamp),
+                });
+              }
               await tx.update(syncTasks).set({ status: 'RESOLVED' }).where(eq(syncTasks.id, taskId));
               return { taskId, status: 'RESOLVED' };
 

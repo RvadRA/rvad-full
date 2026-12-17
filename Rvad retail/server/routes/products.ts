@@ -303,6 +303,7 @@ router.put('/:id', requireAuth([UserRole.OWNER, UserRole.ADMIN, UserRole.WAREHOU
     }
     if (updateData.saleUnitQuantity !== undefined && (!Number.isSafeInteger(updateData.saleUnitQuantity) || updateData.saleUnitQuantity <= 0)) return res.status(400).json({ error: 'Количество базовых единиц в единице продажи должно быть целым числом больше нуля.' });
     if (updateData.purchasePackageName !== undefined) updateData.purchasePackageName = String(updateData.purchasePackageName || '').trim() || null;
+    if (updateData.purchasePackageName === null) { updateData.purchasePackageSaleUnitCount = null; updateData.purchasePackagePrice = null; }
     if (updateData.purchasePackageName && updateData.purchasePackageSaleUnitCount !== undefined && (!Number.isSafeInteger(updateData.purchasePackageSaleUnitCount) || updateData.purchasePackageSaleUnitCount <= 0)) return res.status(400).json({ error: 'Укажите количество единиц продажи во внешней упаковке.' });
     await db.update(products).set(updateData).where(eq(products.id, id));
     

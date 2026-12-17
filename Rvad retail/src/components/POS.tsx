@@ -1861,6 +1861,7 @@ export default function POS({ products, customers, sales, isOnline, onAddTransac
                     <div className="font-bold text-xs leading-tight line-clamp-2 text-slate-200 min-h-[32px] group-hover:text-blue-300 transition-colors">
                       {p.name}
                     </div>
+                    {p.purchasePackageName && p.purchasePackageSaleUnitCount ? <div className="text-[9px] text-slate-500">Поставка: {p.purchasePackageSaleUnitCount} {p.saleUnit || p.unit} / {p.purchasePackageName}</div> : null}
 
                     <div className="flex items-end justify-between mt-1">
                       <span className="font-black text-sm text-white tracking-tight">

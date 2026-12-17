@@ -337,6 +337,14 @@ export const api = {
     }
   },
 
+  backups: {
+    uploadOfflineSnapshot(deviceId: string, snapshot: unknown): Promise<{ ok: boolean; storedAt: string }> {
+      return apiRequest('/api/backups/offline-snapshot', {
+        method: 'PUT',
+        body: JSON.stringify({ deviceId, snapshot })
+      });
+    }
+  },
   sync: {
     getPending(): Promise<SyncTask[]> {
       return apiRequest<SyncTask[]>('/api/sync/pending');

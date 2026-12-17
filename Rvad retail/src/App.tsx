@@ -917,6 +917,7 @@ function AppContent() {
       productId: item.product.id,
       productName: item.product.name,
       quantity: item.quantity,
+      unit: item.product.saleUnit || item.product.unit,
       priceBuy: item.product.priceBuy,
       priceSell: Math.round(item.customPrice ?? item.product.priceSell),
       discountPercent: item.discountPercent

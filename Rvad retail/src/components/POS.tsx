@@ -1852,7 +1852,7 @@ export default function POS({ products, customers, sales, isOnline, onAddTransac
                           stockLevel === 'low' ? 'bg-amber-400 shadow-[0_0_6px_rgba(251,191,36,0.8)]' :
                             'bg-rose-400 shadow-[0_0_6px_rgba(244,63,94,0.8)]'
                         }`} />
-                      {isOutOfStock ? 'НЕТ ПРОД' : `В НАЛИЧИИ: ${saleStock} ${p.saleUnit || p.unit}`} · ${p.stock} ${p.unit}
+                      {isOutOfStock ? 'НЕТ ПРОД' : `В НАЛИЧИИ: ${saleStock} ${p.saleUnit || p.unit}`} · {p.stock} {p.unit}
                     </div>
                   </div>
 

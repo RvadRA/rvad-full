@@ -177,3 +177,13 @@ export const productReviews = pgTable('product_reviews', {
   timestamp: timestamp('timestamp', { withTimezone: true }).defaultNow().notNull(),
 });
 
+
+// Latest encrypted-backup payload received from each authenticated device.
+// No FK is intentional: a snapshot must survive employee deletion.
+export const offlineBackupSnapshots = pgTable('offline_backup_snapshots', {
+  id: text('id').primaryKey(),
+  employeeId: text('employee_id').notNull(),
+  deviceId: text('device_id').notNull(),
+  snapshot: jsonb('snapshot').notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+});

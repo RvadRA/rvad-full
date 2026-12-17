@@ -12,6 +12,7 @@ interface SyncManagerProps {
   syncQueue: SyncTask[];
   onClearQueue: () => void;
   onTriggerSync: () => void;
+  onRestoreBackups?: () => void;
   isSyncing: boolean;
   syncLogs: string[];
   products?: Product[];
@@ -25,6 +26,7 @@ export default function SyncManager({
   syncQueue,
   onClearQueue,
   onTriggerSync,
+  onRestoreBackups,
   isSyncing,
   syncLogs,
   products = [],
@@ -168,6 +170,15 @@ export default function SyncManager({
               Статус определяется автоматически по доступности API и PostgreSQL. Навигация и локальные операции остаются доступны в автономном режиме.
             </p>
           </div>
+          {onRestoreBackups && (
+            <button
+              type="button"
+              onClick={onRestoreBackups}
+              className="mt-4 w-full rounded-xl border border-sky-500/30 bg-sky-500/10 px-4 py-2.5 text-xs font-bold text-sky-300 hover:bg-sky-500/20"
+            >
+              Восстановить офлайн-операции из резервной копии
+            </button>
+          )}
           <div className="mt-4 pt-4 border-t border-slate-800/60">
             <div className={`w-full py-2.5 px-4 rounded-xl text-xs font-extrabold text-center ${isOnline ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20' : 'bg-rose-500/10 text-rose-400 border border-rose-500/20'}`}>
               {isOnline ? 'Сервер доступен' : 'Работа с локальными данными'}

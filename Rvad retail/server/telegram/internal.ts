@@ -1,4 +1,5 @@
 import { db } from '../db/connection';
+import { createAndSendTelegramBackup } from '../backup';
 import { products, saleTransactions, customers, employees, storefrontStockRequests } from '../db/schema';
 import { eq, desc } from 'drizzle-orm';
 
@@ -44,17 +45,33 @@ export async function handleInternalBotUpdate(token: string, message: any) {
   const chatId = message.chat?.id;
   if (!chatId) return;
 
-  // Auto-register owner chat ID
-  if (!registeredOwnerChatIds.includes(chatId)) {
-    registeredOwnerChatIds.push(chatId);
-    console.log(`[Telegram Owner Bot] Registered owner chatId: ${chatId}`);
+  // Never trust a chat merely because it sent /start. Only the configured owner
+  // or an active employee explicitly assigned the OWNER role may use this bot.
+  const ownerChatIds = new Set<number>(registeredOwnerChatIds);
+  try {
+    const owners = await db.select({ telegramChatId: employees.telegramChatId, role: employees.role })
+      .from(employees)
+      .where(eq(employees.status, 'ACTIVE'));
+    for (const owner of owners) {
+      if (owner.role !== 'OWNER') continue;
+      if (owner.telegramChatId) {
+        const id = Number(owner.telegramChatId);
+        if (Number.isSafeInteger(id) && id > 0) ownerChatIds.add(id);
+      }
+    }
+  } catch (error) {
+    console.error('[Telegram Owner Bot] Failed to verify owner identity:', error);
+  }
+  if (!ownerChatIds.has(Number(chatId))) {
+    await sendTelegramMessage(token, chatId, '⛔ Доступ запрещён. Этот бот доступен только владельцу магазина. Обратитесь к владельцу для привязки Telegram.');
+    return;
   }
 
   const ownerKeyboardMarkup = {
     keyboard: [
       [{ text: "📋 сводка status" }, { text: "💰 финансы revenue" }],
       [{ text: "🛍️ заказы orders" }, { text: "📉 дефицит low_stock" }],
-      [{ text: "⚡ тест событий alerts" }]
+      [{ text: "⚡ тест событий alerts" }, { text: "🗄️ резервная копия backup" }]
     ],
     resize_keyboard: true,
     one_time_keyboard: false
@@ -168,6 +185,17 @@ export async function handleInternalBotUpdate(token: string, message: any) {
                 `💰 <b>/revenue</b> — Финансы\n` +
                 `🛍️ <b>/orders</b> — Интернет-заказы`;
     await sendTelegramMessage(token, chatId, replyText, ownerKeyboardMarkup);
+    return;
+  }
+
+  if (cmd === '/backup' || cmd.startsWith('/backup@')) {
+    await sendTelegramMessage(token, chatId, '⏳ Создаю резервную копию базы данных. Сейчас отправлю файл сюда в чат.');
+    try {
+      await createAndSendTelegramBackup(token, Number(chatId));
+    } catch (error: any) {
+      console.error('[Telegram Backup] Failed:', error?.message || error);
+      await sendTelegramMessage(token, chatId, `❌ Не удалось создать или отправить резервную копию. ${error?.message || 'Проверьте доступность pg_dump и размер файла.'}`);
+    }
     return;
   }
 
@@ -344,7 +372,7 @@ export async function handleInternalBotUpdate(token: string, message: any) {
     return;
   }
 
-  const replyText = `❓ <b>Неизвестная команда.</b>\n\nДля владельца доступны команды:\n/status — сводка кассы\n/revenue — отчет\n/orders — заказы\n/low_stock — дефицит\n/alerts — тест сценариев`;
+  const replyText = `❓ <b>Неизвестная команда.</b>\n\nДля владельца доступны команды:\n/status — сводка кассы\n/revenue — отчет\n/orders — заказы\n/low_stock — дефицит\n/alerts — тест сценариев\n/backup — полная резервная копия`;
   await sendTelegramMessage(token, chatId, replyText, ownerKeyboardMarkup);
 }
 

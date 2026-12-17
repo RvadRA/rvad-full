@@ -6,7 +6,7 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { QueryClient, QueryClientProvider, useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api, apiTokenManager } from './utils/api';
-import { getOfflineRecord, putOfflineRecord, enqueueOfflineTask, getOfflineQueue, updateOfflineTask, removeOfflineTask } from './utils/offlineStorage';
+import { getOfflineRecord, putOfflineRecord, enqueueOfflineTask, getOfflineQueue, updateOfflineTask, removeOfflineTask, exportOfflineState } from './utils/offlineStorage';
 import {
   UserRole,
   Product,
@@ -98,6 +98,35 @@ const THEME_PRESETS: Record<string, { id: string, name: string, circleBg: string
 };
 
 function AppContent() {
+  // Stable per-installation identifier for remote recovery snapshots.
+  const backupDeviceId = useMemo(() => {
+    const key = 'retail_backup_device_id';
+    let id = localStorage.getItem(key);
+    if (!id) {
+      id = typeof crypto !== 'undefined' && 'randomUUID' in crypto
+        ? crypto.randomUUID()
+        : `device-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      localStorage.setItem(key, id);
+    }
+    return id;
+  }, []);
+
+  const uploadOfflineRecoverySnapshot = async () => {
+    if (!isOnline || !apiTokenManager.getToken()) return;
+    try {
+      const snapshot = await exportOfflineState();
+      await api.backups.uploadOfflineSnapshot(backupDeviceId, {
+        version: 1,
+        capturedAt: new Date().toISOString(),
+        ...snapshot,
+      });
+    } catch (error) {
+      // Keep local IndexedDB as the source of truth; remote snapshot retries on
+      // the next sync attempt and never discards queued operations.
+      console.warn('Remote offline recovery snapshot was not uploaded:', error);
+    }
+  };
+
   // Navigation
   const [activeTab, setActiveTabState] = useState<string>(() => {
     return localStorage.getItem('retail_active_tab') || 'pos';
@@ -808,6 +837,7 @@ function AppContent() {
         return false;
       }
 
+      await uploadOfflineRecoverySnapshot();
       const response = await api.sync.sessionSync([task]);
       const result = response.tasksResults?.find(item => item.taskId === task!.id);
       if (result?.status === 'RESOLVED') {
@@ -1564,6 +1594,7 @@ function AppContent() {
     setIsSyncing(true);
     setSyncLogs(prev => [...prev, 'ИНИЦИАЛИЗАЦИЯ ИНТЕГРАЦИИ С ОБЛАКОМ...', `Найдено пакетов к отправке: ${tasksToSync.length}`]);
     try {
+      await uploadOfflineRecoverySnapshot();
       const res = await api.sync.sessionSync(tasksToSync);
       if (!res.ok) throw new Error('Сервер не подтвердил запуск синхронизации.');
       const results = Array.isArray(res.tasksResults) ? res.tasksResults : [];

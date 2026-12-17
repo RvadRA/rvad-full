@@ -208,6 +208,16 @@ function AppContent() {
   const [currentUserId, setCurrentUserId] = useState<string | null>(() => {
     return localStorage.getItem('retail_current_user') || null;
   });
+  // Read the last authenticated profile synchronously so the app never renders a
+  // fabricated default role while IndexedDB or the server is still loading.
+  const [cachedSessionEmployee, setCachedSessionEmployee] = useState<Employee | null>(() => {
+    try {
+      const raw = localStorage.getItem('retail_current_employee');
+      return raw ? JSON.parse(raw) as Employee : null;
+    } catch {
+      return null;
+    }
+  });
 
   const queryClient = useQueryClient();
   const [jwtToken, setJwtToken] = useState<string | null>(() => apiTokenManager.getToken());
@@ -267,15 +277,21 @@ function AppContent() {
   const { data: products = [] } = useQuery<Product[]>({
     queryKey: ['products'],
     queryFn: async () => {
-      try {
-        const fresh = await api.products.list();
-        await putOfflineRecord('products', fresh);
-        return fresh;
-      } catch (error) {
-        const cached = await getOfflineRecord<Product[]>('products');
-        if (cached) return cached;
-        throw error;
+      // Hydrate the POS from IndexedDB first. A slow/unreachable API must not
+      // delay the product catalog on an offline app restart.
+      const cached = await getOfflineRecord<Product[]>('products').catch(() => undefined);
+      if (cached) {
+        void api.products.list().then(async fresh => {
+          await putOfflineRecord('products', fresh);
+          queryClient.setQueryData(['products'], fresh);
+        }).catch(() => {
+          // Keep the durable local catalog available while the server is offline.
+        });
+        return cached;
       }
+      const fresh = await api.products.list();
+      await putOfflineRecord('products', fresh);
+      return fresh;
     },
     enabled: !!currentUserId
   });
@@ -402,6 +418,7 @@ function AppContent() {
         const fresh = await api.employees.list();
         const signedInEmployee = fresh.find(employee => employee.id === currentUserId);
         if (signedInEmployee) {
+          setCachedSessionEmployee(signedInEmployee);
           localStorage.setItem('retail_current_employee', JSON.stringify(signedInEmployee));
           await putOfflineRecord('retail_current_employee', signedInEmployee);
         }
@@ -443,7 +460,8 @@ function AppContent() {
     refetchOnWindowFocus: true,
   });
 
-  const currentUser = employees.find(e => e.id === currentUserId) || null;
+  const currentUser = employees.find(e => e.id === currentUserId)
+    || (serverStatus !== 'online' && cachedSessionEmployee?.id === currentUserId ? cachedSessionEmployee : null);
   const currentRole = currentUser?.role || UserRole.CASHIER;
   const currentName = currentUser?.name || 'Гость';
   const roleDisplay = currentRole === UserRole.OWNER ? 'Владелец' : currentRole === UserRole.ADMIN ? 'Администратор' : currentRole === UserRole.WAREHOUSE ? 'Кладовщик' : 'Кассир';
@@ -547,6 +565,7 @@ function AppContent() {
 
               }
 
+              setCachedSessionEmployee(res.employee);
               setCurrentUserId(res.employee.id);
 
               setJwtToken(res.token);
@@ -1685,6 +1704,7 @@ function AppContent() {
             } catch (error) {
               console.warn('Не удалось сохранить профиль владельца для офлайн-восстановления:', error);
             }
+            setCachedSessionEmployee(result.employee);
             setJwtToken(result.token);
             setCurrentUserId(result.employee.id);
             queryClient.invalidateQueries();
@@ -1738,6 +1758,7 @@ function AppContent() {
 
                 }
 
+                setCachedSessionEmployee(res.employee);
                 setCurrentUserId(res.employee.id);
 
                 setJwtToken(res.token);
@@ -1896,6 +1917,19 @@ function AppContent() {
               ))}
             </div>
           </div>
+        </div>
+      </div>
+    );
+  }
+
+  // Never expose the app shell with a guessed role. Wait for the cached employee
+  // profile or the authoritative employee list to resolve first.
+  if (currentUserId && !currentUser) {
+    return (
+      <div className="min-h-screen bg-[#0F1115] text-slate-200 flex items-center justify-center px-4">
+        <div className="text-center">
+          <div className="mx-auto mb-3 h-8 w-8 animate-spin rounded-full border-2 border-slate-700 border-t-sky-400" />
+          <p className="text-sm text-slate-400">Восстанавливаем сохранённую сессию...</p>
         </div>
       </div>
     );

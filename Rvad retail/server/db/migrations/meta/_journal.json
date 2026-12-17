@@ -36,6 +36,13 @@
       "when": 1797552000000,
       "tag": "0004_offline_backup_snapshots",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1797507360000,
+      "tag": "0005_product_units_and_packaging",
+      "breakpoints": true
     }
   ]
 }

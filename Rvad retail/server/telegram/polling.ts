@@ -61,7 +61,8 @@ export function startPolling(internalToken?: string, clientToken?: string) {
       { command: 'revenue', description: 'Отчет по финансам и выручке' },
       { command: 'orders', description: 'Список 5 последних интернет-заказов' },
       { command: 'low_stock', description: 'Дефицит и критические остатки товаров' },
-      { command: 'alerts', description: 'Тест системных оповещений владельца' }
+      { command: 'alerts', description: 'Тест системных оповещений владельца' },
+      { command: 'backup', description: 'Создать резервную копию и получить файл в Telegram' }
     ]);
     startThread(internalToken, handleInternalBotUpdate, "Internal Bot");
   }

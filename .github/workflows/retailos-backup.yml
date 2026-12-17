@@ -66,10 +66,14 @@ jobs:
           printf '%s' "$BACKUP_ENCRYPTION_PASSPHRASE" > "$passfile"
           trap 'rm -f "$dump" "$encrypted" "$passfile"' EXIT
           pg_dump --format=custom --no-owner --no-acl --file="$dump" "$DATABASE_URL"
+          pg_restore --list "$dump" > /dev/null
           gpg --batch --yes --pinentry-mode loopback --passphrase-file "$passfile" --symmetric --cipher-algo AES256 --output "$encrypted" "$dump"
           key="retailos/daily/retailos-$(date -u +%Y-%m-%dT%H%M%SZ).dump.gpg"
           aws s3 cp "$encrypted" "s3://$BACKUP_S3_BUCKET/$key" --endpoint-url "$BACKUP_S3_ENDPOINT" --only-show-errors
           echo "backup_key=$key" >> "$GITHUB_OUTPUT"
+          aws s3 cp "s3://$BACKUP_S3_BUCKET/$key" "$RUNNER_TEMP/verify.dump.gpg" --endpoint-url "$BACKUP_S3_ENDPOINT" --only-show-errors
+          gpg --batch --yes --pinentry-mode loopback --passphrase-file "$passfile" --decrypt --output "$RUNNER_TEMP/verify.dump" "$RUNNER_TEMP/verify.dump.gpg"
+          pg_restore --list "$RUNNER_TEMP/verify.dump" > /dev/null
       - name: Enforce 12-month retention
         shell: bash
         run: |
@@ -141,4 +145,4 @@ jobs:
           printf '%s' "$BACKUP_ENCRYPTION_PASSPHRASE" > "$RUNNER_TEMP/backup-passphrase"
           aws s3 cp "s3://$BACKUP_S3_BUCKET/$BACKUP_KEY" "$RUNNER_TEMP/selected.dump.gpg" --endpoint-url "$BACKUP_S3_ENDPOINT" --only-show-errors
           gpg --batch --yes --pinentry-mode loopback --passphrase-file "$RUNNER_TEMP/backup-passphrase" --decrypt --output "$RUNNER_TEMP/selected.dump" "$RUNNER_TEMP/selected.dump.gpg"
-          pg_restore --dbname="$DATABASE_URL" --clean --if-exists --no-owner --no-acl --exit-on-error "$RUNNER_TEMP/selected.dump"
+          pg_restore --dbname="$DATABASE_URL" --clean --if-exists --no-owner --no-acl --single-transaction --exit-on-error "$RUNNER_TEMP/selected.dump"

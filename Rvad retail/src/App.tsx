@@ -189,8 +189,14 @@ function AppContent() {
     if (now - toastThrottleRef.current < 2500) return;
     toastThrottleRef.current = now;
     setTelegramToast({ message, type });
-    window.setTimeout(() => setTelegramToast(null), 3200);
   };
+
+  // One shared notification lifecycle for all modules: auto-dismiss and manual close.
+  useEffect(() => {
+    if (!telegramToast) return;
+    const timeout = window.setTimeout(() => setTelegramToast(null), 5000);
+    return () => window.clearTimeout(timeout);
+  }, [telegramToast]);
 
   const [syncLogs, setSyncLogs] = useState<string[]>([
     'Система RetailOS успешно запущена.',
@@ -2637,12 +2643,26 @@ function AppContent() {
       </div>
 
       {telegramToast && (
-        <div className="fixed bottom-6 right-6 max-w-sm z-[9999] animate-in slide-in-from-right-10 fade-in duration-300">
-          <div className={`p-4 rounded-3xl border shadow-2xl flex gap-3 backdrop-blur-md ${telegramToast.type === 'ONLINE'
-              ? 'bg-blue-600/90 border-blue-500 text-white'
-              : 'bg-rose-600/95 border-rose-500 text-white'
+        <div
+          className="fixed bottom-24 md:bottom-6 left-3 right-3 md:left-auto md:right-6 md:w-full md:max-w-sm z-[9999] pointer-events-none"
+          aria-live="polite"
+          aria-atomic="true"
+        >
+          <div className={`pointer-events-auto w-full p-3.5 rounded-2xl border shadow-2xl flex items-start gap-3 backdrop-blur-md animate-in slide-in-from-bottom-3 fade-in duration-200 ${telegramToast.type === 'ONLINE'
+              ? 'bg-blue-600/95 border-blue-400 text-white'
+              : 'bg-slate-900/98 border-slate-600 text-white'
             }`}>
-            <span className="text-[13px] font-semibold leading-relaxed tracking-wide font-sans">{telegramToast.message}</span>
+            <span className={`mt-1 h-2.5 w-2.5 shrink-0 rounded-full ${telegramToast.type === 'ONLINE' ? 'bg-emerald-300' : 'bg-amber-300'}`} />
+            <span className="min-w-0 flex-1 text-[13px] font-semibold leading-relaxed font-sans break-words">{telegramToast.message}</span>
+            <button
+              type="button"
+              onClick={() => setTelegramToast(null)}
+              aria-label="Закрыть уведомление"
+              title="Закрыть"
+              className="ml-1 -mt-1 -mr-1 min-h-9 min-w-9 shrink-0 rounded-full flex items-center justify-center text-white/80 hover:text-white hover:bg-white/15 active:bg-white/20 focus:outline-none focus-visible:ring-2 focus-visible:ring-white"
+            >
+              <X className="h-5 w-5" />
+            </button>
           </div>
         </div>
       )}

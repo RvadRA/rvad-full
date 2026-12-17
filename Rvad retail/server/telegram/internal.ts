@@ -44,10 +44,25 @@ export async function handleInternalBotUpdate(token: string, message: any) {
   const chatId = message.chat?.id;
   if (!chatId) return;
 
-  // Auto-register owner chat ID
-  if (!registeredOwnerChatIds.includes(chatId)) {
-    registeredOwnerChatIds.push(chatId);
-    console.log(`[Telegram Owner Bot] Registered owner chatId: ${chatId}`);
+  // Never trust a chat merely because it sent /start. Only the configured owner
+  // or an active employee explicitly assigned the OWNER role may use this bot.
+  const ownerChatIds = new Set<number>(registeredOwnerChatIds);
+  try {
+    const owners = await db.select({ telegramChatId: employees.telegramChatId })
+      .from(employees)
+      .where(eq(employees.status, 'ACTIVE'));
+    for (const owner of owners) {
+      if (owner.telegramChatId) {
+        const id = Number(owner.telegramChatId);
+        if (Number.isSafeInteger(id) && id > 0) ownerChatIds.add(id);
+      }
+    }
+  } catch (error) {
+    console.error('[Telegram Owner Bot] Failed to verify owner identity:', error);
+  }
+  if (!ownerChatIds.has(Number(chatId))) {
+    await sendTelegramMessage(token, chatId, '⛔ Доступ запрещён. Этот бот доступен только владельцу магазина. Обратитесь к владельцу для привязки Telegram.');
+    return;
   }
 
   const ownerKeyboardMarkup = {
@@ -168,6 +183,36 @@ export async function handleInternalBotUpdate(token: string, message: any) {
                 `💰 <b>/revenue</b> — Финансы\n` +
                 `🛍️ <b>/orders</b> — Интернет-заказы`;
     await sendTelegramMessage(token, chatId, replyText, ownerKeyboardMarkup);
+    return;
+  }
+
+  if (cmd === '/backup' || cmd.startsWith('/backup@')) {
+    const repository = process.env.GITHUB_BACKUP_REPOSITORY || 'RVadRA/rvad-full';
+    const dispatchToken = process.env.GITHUB_BACKUP_DISPATCH_TOKEN;
+    if (!dispatchToken) {
+      await sendTelegramMessage(token, chatId, '⚠️ Запуск резервного копирования не настроен. Администратор должен добавить GITHUB_BACKUP_DISPATCH_TOKEN в переменные сервера.');
+      return;
+    }
+    try {
+      const response = await fetch(`https://api.github.com/repos/${repository}/actions/workflows/retailos-backup.yml/dispatches`, {
+        method: 'POST',
+        headers: {
+          'Accept': 'application/vnd.github+json',
+          'Authorization': `Bearer ${dispatchToken}`,
+          'X-GitHub-Api-Version': '2022-11-28',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ ref: process.env.GITHUB_BACKUP_REF || 'main', inputs: { action: 'backup' } }),
+      });
+      if (!response.ok) {
+        const details = await response.text().catch(() => '');
+        throw new Error(`GitHub Actions вернул HTTP ${response.status}: ${details.slice(0, 300)}`);
+      }
+      await sendTelegramMessage(token, chatId, '⏳ <b>Резервное копирование запущено.</b>\\n\\nКак только полная зашифрованная копия будет создана и проверена, я отправлю файл сюда в Telegram. Обычно это занимает несколько минут.');
+    } catch (error: any) {
+      console.error('[Telegram Backup] Failed to dispatch backup workflow:', error?.message || error);
+      await sendTelegramMessage(token, chatId, '❌ Не удалось запустить резервное копирование. Проверьте GITHUB_BACKUP_DISPATCH_TOKEN и доступ GitHub Actions.');
+    }
     return;
   }
 
@@ -344,7 +389,7 @@ export async function handleInternalBotUpdate(token: string, message: any) {
     return;
   }
 
-  const replyText = `❓ <b>Неизвестная команда.</b>\n\nДля владельца доступны команды:\n/status — сводка кассы\n/revenue — отчет\n/orders — заказы\n/low_stock — дефицит\n/alerts — тест сценариев`;
+  const replyText = `❓ <b>Неизвестная команда.</b>\n\nДля владельца доступны команды:\n/status — сводка кассы\n/revenue — отчет\n/orders — заказы\n/low_stock — дефицит\n/alerts — тест сценариев\n/backup — полная резервная копия`;
   await sendTelegramMessage(token, chatId, replyText, ownerKeyboardMarkup);
 }
 

@@ -42,6 +42,8 @@ jobs:
       AWS_SECRET_ACCESS_KEY: ${{ secrets.BACKUP_S3_SECRET_ACCESS_KEY }}
       AWS_DEFAULT_REGION: ${{ secrets.BACKUP_S3_REGION }}
       BACKUP_ENCRYPTION_PASSPHRASE: ${{ secrets.BACKUP_ENCRYPTION_PASSPHRASE }}
+      TELEGRAM_BOT_TOKEN_INTERNAL: ${{ secrets.TELEGRAM_BOT_TOKEN_INTERNAL }}
+      OWNER_TELEGRAM_CHAT_ID: ${{ secrets.OWNER_TELEGRAM_CHAT_ID }}
     steps:
       - name: Install PostgreSQL and S3 tools
         run: |
@@ -74,6 +76,19 @@ jobs:
           aws s3 cp "s3://$BACKUP_S3_BUCKET/$key" "$RUNNER_TEMP/verify.dump.gpg" --endpoint-url "$BACKUP_S3_ENDPOINT" --only-show-errors
           gpg --batch --yes --pinentry-mode loopback --passphrase-file "$passfile" --decrypt --output "$RUNNER_TEMP/verify.dump" "$RUNNER_TEMP/verify.dump.gpg"
           pg_restore --list "$RUNNER_TEMP/verify.dump" > /dev/null
+          if [[ -n "$TELEGRAM_BOT_TOKEN_INTERNAL" && -n "$OWNER_TELEGRAM_CHAT_ID" ]]; then
+            size=$(stat -c%s "$encrypted")
+            if (( size <= 49000000 )); then
+              curl --fail --silent --show-error -F "chat_id=$OWNER_TELEGRAM_CHAT_ID" -F "document=@$encrypted;filename=$(basename "$key")" -F "caption=✅ RVAD RetailOS: резервная копия создана и проверена. Хранение — 12 месяцев. Дата UTC: $(date -u +%F)" "https://api.telegram.org/bot$TELEGRAM_BOT_TOKEN_INTERNAL/sendDocument" > "$RUNNER_TEMP/telegram-result.json"
+              grep -q '"ok":true' "$RUNNER_TEMP/telegram-result.json"
+            else
+              link=$(aws s3 presign "s3://$BACKUP_S3_BUCKET/$key" --endpoint-url "$BACKUP_S3_ENDPOINT" --expires-in 604800)
+              curl --fail --silent --show-error -H 'Content-Type: application/json' -d "$(jq -n --arg chat "$OWNER_TELEGRAM_CHAT_ID" --arg link "$link" '{chat_id:$chat,text:("✅ RVAD RetailOS: резервная копия создана и проверена, но файл превышает лимит Telegram. Ссылка для скачивания действует 7 дней:\\n"+$link)}')" "https://api.telegram.org/bot$TELEGRAM_BOT_TOKEN_INTERNAL/sendMessage" > "$RUNNER_TEMP/telegram-result.json"
+              grep -q '"ok":true' "$RUNNER_TEMP/telegram-result.json"
+            fi
+          else
+            echo "::warning::Telegram backup notification skipped: bot token or owner chat ID is missing."
+          fi
       - name: Enforce 12-month retention
         shell: bash
         run: |
@@ -93,6 +108,24 @@ jobs:
           PY
       - name: Report backup
         run: echo "Encrypted database backup uploaded to s3://$BACKUP_S3_BUCKET/${{ steps.create.outputs.backup_key }}"
+
+  notify_failure:
+    if: always() && needs.backup.result == 'failure'
+    needs: [backup]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Notify owner about failed backup
+        env:
+          TELEGRAM_BOT_TOKEN_INTERNAL: ${{ secrets.TELEGRAM_BOT_TOKEN_INTERNAL }}
+          OWNER_TELEGRAM_CHAT_ID: ${{ secrets.OWNER_TELEGRAM_CHAT_ID }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -n "$TELEGRAM_BOT_TOKEN_INTERNAL" && -n "$OWNER_TELEGRAM_CHAT_ID" ]]; then
+            curl --fail --silent --show-error -H 'Content-Type: application/json' \
+              -d "$(jq -n --arg chat "$OWNER_TELEGRAM_CHAT_ID" '{chat_id:$chat,text:"❌ RVAD RetailOS: автоматическое резервное копирование завершилось ошибкой. Проверьте GitHub Actions → RVAD RetailOS encrypted backups."}')" \
+              "https://api.telegram.org/bot$TELEGRAM_BOT_TOKEN_INTERNAL/sendMessage"
+          fi
 
   restore:
     if: github.event_name == 'workflow_dispatch' && inputs.action == 'restore'

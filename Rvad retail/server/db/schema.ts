@@ -67,7 +67,7 @@ export const products = pgTable('products', {
   stock: integer('stock').notNull(),
   minStock: integer('min_stock').default(5).notNull(),
   unit: text('unit').notNull(), // Canonical stock unit
-  saleUnit: text('sale_unit').notNull().default('шт.'),
+  saleUnit: text('sale_unit'),
   saleUnitQuantity: integer('sale_unit_quantity').notNull().default(1),
   purchasePackageName: text('purchase_package_name'),
   purchasePackageSaleUnitCount: integer('purchase_package_sale_unit_count'),

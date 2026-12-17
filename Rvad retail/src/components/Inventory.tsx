@@ -812,7 +812,7 @@ COMMIT;`;
       sku: editSku,
       category: editCategory,
       imageUrl: editImageUrl || undefined,
-      priceBuy: Number(editPriceBuy) || 0,
+      priceBuy: editPackageName.trim() && Number(editPackageCount) > 0 && editPackagePrice !== '' ? Math.round(Number(editPackagePrice) / Number(editPackageCount)) : (Number(editPriceBuy) || 0),
       priceSell: Number(editPriceSell) || 0,
       priceWholesale: Number(editPriceWholesale) || Math.round((Number(editPriceBuy) || 0) * 1.25),
       minStock: Number(editMinStock) || 0,
@@ -1218,7 +1218,7 @@ COMMIT;`;
       sku: newProdSKU || generateSKU(newProdCategory),
       category: newProdCategory,
       imageUrl: newProdImageUrl || undefined,
-      priceBuy: parsedBuy,
+      priceBuy: newProdPackageName.trim() && Number(newProdPackageCount) > 0 && newProdPackagePrice !== '' ? Math.round(Number(newProdPackagePrice) / Number(newProdPackageCount)) : parsedBuy,
       priceSell: parsedSell,
       priceWholesale: parsedWholesale || Math.round(parsedBuy * 1.25),
       stock: Number(newProdStock),
@@ -1445,7 +1445,7 @@ COMMIT;`;
                               ? 'bg-amber-500/10 text-amber-400 border border-amber-500/20'
                               : 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20'
                         }`}>
-                          {p.stock} {p.unit} · {Math.floor(p.stock / Math.max(1, p.saleUnitQuantity || 1))} {p.saleUnit || p.unit}
+                          {p.stock} {p.unit} · {Math.floor(p.stock / Math.max(1, p.saleUnitQuantity || 1))} {p.saleUnit || p.unit}{p.purchasePackageName && p.purchasePackageSaleUnitCount ? ` · ${p.purchasePackageName}: ${p.purchasePackageSaleUnitCount} ${p.saleUnit || p.unit}` : ''}
                         </span>
                       </td>
                      <td className="py-3 px-3 text-right whitespace-nowrap">
@@ -1572,7 +1572,7 @@ COMMIT;`;
                                 ? 'bg-amber-500/10 text-amber-400 border-amber-500/20'
                                 : 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20'
                           }`}>
-                            Остаток: {p.stock} {p.unit} · {Math.floor(p.stock / Math.max(1, p.saleUnitQuantity || 1))} {p.saleUnit || p.unit}
+                            Остаток: {p.stock} {p.unit} · {Math.floor(p.stock / Math.max(1, p.saleUnitQuantity || 1))} {p.saleUnit || p.unit}{p.purchasePackageName && p.purchasePackageSaleUnitCount ? ` · ${p.purchasePackageName}: ${p.purchasePackageSaleUnitCount} ${p.saleUnit || p.unit}` : ''}
                           </span>
                         </div>
                       </div>
@@ -2164,7 +2164,7 @@ COMMIT;`;
 
                     <div className="grid grid-cols-3 gap-3">
                       <div className="space-y-1">
-                        <label className="block text-slate-400 font-semibold text-[11px]">Цена закупа:</label>
+                        <label className="block text-slate-400 font-semibold text-[11px]" >Цена закупа за единицу продажи:</label>
                         <input
                           type="text"
                           value={newProdPriceBuy}
@@ -2494,7 +2494,7 @@ COMMIT;`;
                   </div>
 
                   <div className="space-y-1">
-                    <label className="block text-emerald-500 font-semibold font-mono text-[10.5px]">ЦЕНА ЗАКУПКИ (РУБ.):</label>
+                    <label className="block text-emerald-500 font-semibold font-mono text-[10.5px]">ЦЕНА ЗАКУПКИ ЗА ЕДИНИЦУ ПРОДАЖИ (РУБ.):</label>
                     <input
                       type="number"
                       value={editPriceBuy}

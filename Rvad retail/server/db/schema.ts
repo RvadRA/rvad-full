@@ -87,6 +87,7 @@ export const saleTransactions = pgTable('sale_transactions', {
     productId: string;
     productName: string;
     quantity: number;
+    unit?: string;
     priceBuy: number;
     priceSell: number;
     discountPercent: number;

@@ -2605,7 +2605,6 @@ function AppContent() {
           {activeTab === 'sync' && (
             <SyncManager
               isOnline={isOnline}
-              setIsOnline={setIsOnline}
               syncQueue={syncQueue}
               isSyncing={isSyncing}
               syncLogs={syncLogs}

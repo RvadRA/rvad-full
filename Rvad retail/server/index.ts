@@ -33,6 +33,7 @@ import storefrontOrdersRouter from './routes/storefrontOrders';
 import { handleInternalBotUpdate } from './telegram/internal';
 import { handleClientBotUpdate } from './telegram/client';
 import { startPolling } from './telegram/polling';
+import { startDailyTelegramBackup } from './backup';
 
 dotenv.config();
 
@@ -381,6 +382,16 @@ async function startServer() {
   } catch (bootErr: any) {
     console.error('❌ Failed to clear employee online statuses on boot:', bootErr.message);
   }
+
+  startDailyTelegramBackup(async () => {
+    const owners = await db.select({ telegramChatId: employees.telegramChatId })
+      .from(employees)
+      .where(eq(employees.role, 'OWNER'));
+    const linked = owners.find(owner => owner.telegramChatId);
+    const configured = process.env.OWNER_TELEGRAM_CHAT_ID;
+    const chatId = linked?.telegramChatId ? Number(linked.telegramChatId) : Number(configured);
+    return Number.isSafeInteger(chatId) && chatId > 0 ? chatId : null;
+  }, internalToken);
 
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`🚀 Server successfully launched on port ${PORT} (http://localhost:${PORT})`);

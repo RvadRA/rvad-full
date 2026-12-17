@@ -132,21 +132,71 @@ function AppContent() {
     localStorage.setItem('retail_current_theme', currentTheme);
   }, [currentTheme]);
 
-  // Connection State (Simulated network latency / toggling)
-  const [isOnline, setIsOnline] = useState<boolean>(() => typeof navigator === 'undefined' ? true : navigator.onLine);
+  // Connection state is based on both browser connectivity and a real server/DB health check.
+  const [isOnline, setIsOnline] = useState<boolean>(() => typeof navigator === 'undefined' ? false : navigator.onLine);
+  const [serverStatus, setServerStatus] = useState<'checking' | 'online' | 'offline'>('checking');
+  const toastThrottleRef = useRef(0);
 
   useEffect(() => {
-    const goOnline = () => setIsOnline(true);
-    const goOffline = () => setIsOnline(false);
-    window.addEventListener('online', goOnline);
-    window.addEventListener('offline', goOffline);
-    return () => { window.removeEventListener('online', goOnline); window.removeEventListener('offline', goOffline); };
+    let disposed = false;
+    let inFlight = false;
+    const checkServer = async () => {
+      if (inFlight || disposed) return;
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        setIsOnline(false);
+        setServerStatus('offline');
+        return;
+      }
+      inFlight = true;
+      try {
+        const response = await fetch('/api/health', { method: 'GET', cache: 'no-store', headers: { 'Accept': 'application/json' } });
+        const health = await response.json().catch(() => null);
+        const reachable = response.ok && health?.ok === true && health?.database === 'ok';
+        if (!disposed) {
+          setIsOnline(reachable);
+          setServerStatus(reachable ? 'online' : 'offline');
+        }
+      } catch {
+        if (!disposed) {
+          setIsOnline(false);
+          setServerStatus('offline');
+        }
+      } finally {
+        inFlight = false;
+      }
+    };
+    const onNetworkChange = () => { void checkServer(); };
+    void checkServer();
+    const interval = window.setInterval(checkServer, 20000);
+    window.addEventListener('online', onNetworkChange);
+    window.addEventListener('offline', onNetworkChange);
+    window.addEventListener('focus', onNetworkChange);
+    return () => {
+      disposed = true;
+      window.clearInterval(interval);
+      window.removeEventListener('online', onNetworkChange);
+      window.removeEventListener('offline', onNetworkChange);
+      window.removeEventListener('focus', onNetworkChange);
+    };
   }, []);
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
   const autoSyncAttemptedRef = useRef(false);
 
-  // Telegram Toast State
+  // Brief status/action notifications; throttle repeated messages to avoid toast spam.
   const [telegramToast, setTelegramToast] = useState<{ message: string, type: 'OFFLINE' | 'ONLINE' } | null>(null);
+  const notifyOnce = (message: string, type: 'OFFLINE' | 'ONLINE' = 'OFFLINE') => {
+    const now = Date.now();
+    if (now - toastThrottleRef.current < 2500) return;
+    toastThrottleRef.current = now;
+    setTelegramToast({ message, type });
+  };
+
+  // One shared notification lifecycle for all modules: auto-dismiss and manual close.
+  useEffect(() => {
+    if (!telegramToast) return;
+    const timeout = window.setTimeout(() => setTelegramToast(null), 5000);
+    return () => window.clearTimeout(timeout);
+  }, [telegramToast]);
 
   const [syncLogs, setSyncLogs] = useState<string[]>([
     'Система RetailOS успешно запущена.',
@@ -617,7 +667,7 @@ function AppContent() {
 
   const lastNotifiedOnline = useRef<boolean | null>(null);
 
-  // When network state toggles, simulate Telegram bot push notification
+  // Notify only when the verified server connection changes; navigation remains available offline.
   useEffect(() => {
     if (!currentUserId) {
       lastNotifiedOnline.current = null;
@@ -633,11 +683,9 @@ function AppContent() {
       return;
     }
 
-    const msg = isOnline
-      ? `📱 Telegram Bot: Розничная Точка снова онлайн. Пользователь: ${currentName}. Очередь на синхронизацию: ${syncQueue.length} транзакций.`
-      : `📱 Telegram Bot (АХТУНГ!): Розничная Точка перешла в автономный оффлайн-режим. Запись ведется в резервный кэш браузера.`;
-
-    sendTelegramNotification(msg);
+    notifyOnce(isOnline
+      ? `Связь с сервером восстановлена. В очереди: ${syncQueue.length} операций.`
+      : 'Сервер недоступен. RetailOS продолжает работу с локальными данными.', isOnline ? 'ONLINE' : 'OFFLINE');
     lastNotifiedOnline.current = isOnline;
   }, [isOnline, currentUserId, currentName]);
 
@@ -736,6 +784,7 @@ function AppContent() {
     const task: SyncTask = { id: `task-${randomId}`, type, payload, timestamp, status: 'PENDING' };
     await enqueueOfflineTask({ ...task, createdAt: timestamp, status: 'PENDING', attempts: 0 });
     setSyncQueue(prev => [...prev.filter(item => item.id !== task.id), task]);
+    if (!isOnline) notifyOnce('Операция сохранена на этом устройстве и ожидает синхронизации.', 'OFFLINE');
     return task;
   };
 
@@ -1870,24 +1919,13 @@ function AppContent() {
 
           {/* Connection status and Role switches indicators */}
           <div className="flex items-center gap-4">
-            {/* Net connection Toggler */}
-            <button
-              onClick={() => setIsOnline(!isOnline)}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-bold transition ${isOnline
-                  ? 'bg-emerald-500/10 border-emerald-500/20 text-emerald-400 hover:bg-emerald-500/20 shadow-[0_0_8px_rgba(16,185,129,0.15)]'
-                  : 'bg-rose-500/10 border-rose-500/20 text-rose-400 hover:bg-rose-500/20'
-                }`}
-            >
-              {isOnline ? (
-                <>
-                  <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span> Сеть: В сети
-                </>
-              ) : (
-                <>
-                  <span className="w-2 h-2 rounded-full bg-rose-500"></span> Сеть: Офлайн
-                </>
-              )}
-            </button>
+            {/* Verified server connectivity indicator (not a manual simulator). */}
+            <div className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-bold ${isOnline
+              ? 'bg-emerald-500/10 border-emerald-500/20 text-emerald-400'
+              : 'bg-rose-500/10 border-rose-500/20 text-rose-400'}`}>
+              <span className={`w-2 h-2 rounded-full ${isOnline ? 'bg-emerald-500' : 'bg-rose-500'}`} />
+              {serverStatus === 'checking' ? 'Проверка сервера…' : isOnline ? 'Сервер: В сети' : 'Сервер: Офлайн'}
+            </div>
 
             {/* Current Session Role Level */}
             <div className="hidden md:flex items-center gap-1.5 bg-[#161920] px-3 py-1.5 rounded-xl border border-slate-800 text-xs">
@@ -1919,13 +1957,9 @@ function AppContent() {
             </div>
 
             <div className="grid grid-cols-2 gap-2 text-xs mb-4">
-              <button
-                onClick={() => setIsOnline(!isOnline)}
-                className={`flex items-center justify-center gap-1 py-3 rounded-2xl text-center font-bold ${isOnline ? 'bg-emerald-600/20 text-emerald-400 border border-emerald-500/30' : 'bg-rose-600/20 text-rose-400 border border-rose-500/30'
-                  }`}
-              >
-                {isOnline ? 'Инет: Включен' : 'Инет: Отключен'}
-              </button>
+              <div className={`flex items-center justify-center gap-1 py-3 rounded-2xl text-center font-bold ${isOnline ? 'bg-emerald-600/20 text-emerald-400 border border-emerald-500/30' : 'bg-rose-600/20 text-rose-400 border border-rose-500/30'}`}>
+                {serverStatus === 'checking' ? 'Проверка…' : isOnline ? 'Сервер доступен' : 'Офлайн-режим'}
+              </div>
               <div className="bg-slate-800 py-3 rounded-2xl text-center font-bold text-indigo-400 border border-slate-700">
                 {roleDisplay}
               </div>
@@ -2378,8 +2412,8 @@ function AppContent() {
 
           {!isSidebarCollapsed && (
             <div className="pt-4 mt-4 border-t border-slate-800 text-[10px] text-slate-500 px-3 space-y-1 font-mono">
-              <p>DB: postgresql://127.0.0.1</p>
-              <p>Sync status: OK (ACID)</p>
+              <p>API / БД: {serverStatus === 'checking' ? 'Проверка…' : isOnline ? 'Доступны' : 'Нет связи'}</p>
+              <p>Очередь: {syncQueue.filter(task => task.status !== 'SYNCED').length} ожидают</p>
               <p className="text-blue-400 font-bold hover:underline select-none pointer-events-none">Версия MVP 1.0.0</p>
             </div>
           )}
@@ -2577,7 +2611,6 @@ function AppContent() {
           {activeTab === 'sync' && (
             <SyncManager
               isOnline={isOnline}
-              setIsOnline={setIsOnline}
               syncQueue={syncQueue}
               isSyncing={isSyncing}
               syncLogs={syncLogs}
@@ -2610,12 +2643,26 @@ function AppContent() {
       </div>
 
       {telegramToast && (
-        <div className="fixed bottom-6 right-6 max-w-sm z-[9999] animate-in slide-in-from-right-10 fade-in duration-300">
-          <div className={`p-4 rounded-3xl border shadow-2xl flex gap-3 backdrop-blur-md ${telegramToast.type === 'ONLINE'
-              ? 'bg-blue-600/90 border-blue-500 text-white'
-              : 'bg-rose-600/95 border-rose-500 text-white'
+        <div
+          className="fixed bottom-24 md:bottom-6 left-3 right-3 md:left-auto md:right-6 md:w-full md:max-w-sm z-[9999] pointer-events-none"
+          aria-live="polite"
+          aria-atomic="true"
+        >
+          <div className={`pointer-events-auto w-full p-3.5 rounded-2xl border shadow-2xl flex items-start gap-3 backdrop-blur-md animate-in slide-in-from-bottom-3 fade-in duration-200 ${telegramToast.type === 'ONLINE'
+              ? 'bg-blue-600/95 border-blue-400 text-white'
+              : 'bg-slate-900/98 border-slate-600 text-white'
             }`}>
-            <span className="text-[13px] font-semibold leading-relaxed tracking-wide font-sans">{telegramToast.message}</span>
+            <span className={`mt-1 h-2.5 w-2.5 shrink-0 rounded-full ${telegramToast.type === 'ONLINE' ? 'bg-emerald-300' : 'bg-amber-300'}`} />
+            <span className="min-w-0 flex-1 text-[13px] font-semibold leading-relaxed font-sans break-words">{telegramToast.message}</span>
+            <button
+              type="button"
+              onClick={() => setTelegramToast(null)}
+              aria-label="Закрыть уведомление"
+              title="Закрыть"
+              className="ml-1 -mt-1 -mr-1 min-h-9 min-w-9 shrink-0 rounded-full flex items-center justify-center text-white/80 hover:text-white hover:bg-white/15 active:bg-white/20 focus:outline-none focus-visible:ring-2 focus-visible:ring-white"
+            >
+              <X className="h-5 w-5" />
+            </button>
           </div>
         </div>
       )}

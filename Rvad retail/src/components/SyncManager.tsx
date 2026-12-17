@@ -9,7 +9,6 @@ import { RefreshCw, Wifi, WifiOff, ListFilter, Trash2, ArrowUpRight, AlertTriang
 
 interface SyncManagerProps {
   isOnline: boolean;
-  setIsOnline: (online: boolean) => void;
   syncQueue: SyncTask[];
   onClearQueue: () => void;
   onTriggerSync: () => void;
@@ -23,7 +22,6 @@ interface SyncManagerProps {
 
 export default function SyncManager({
   isOnline,
-  setIsOnline,
   syncQueue,
   onClearQueue,
   onTriggerSync,
@@ -167,20 +165,13 @@ export default function SyncManager({
               )}
             </div>
             <p className="text-[11.5px] text-slate-400 leading-relaxed">
-              Вы можете принудительно отключить интернет, чтобы проверить, как приложение накапливает чеки в локальный буфер.
+              Статус определяется автоматически по доступности API и PostgreSQL. Навигация и локальные операции остаются доступны в автономном режиме.
             </p>
           </div>
           <div className="mt-4 pt-4 border-t border-slate-800/60">
-            <button
-              onClick={() => setIsOnline(!isOnline)}
-              className={`w-full py-2.5 px-4 rounded-xl text-xs font-extrabold transition cursor-pointer ${
-                isOnline
-                  ? 'bg-rose-500/10 text-rose-400 hover:bg-rose-500/20 border border-rose-500/20'
-                  : 'bg-emerald-500/10 text-emerald-400 hover:bg-emerald-500/20 border border-emerald-500/20'
-              }`}
-            >
-              {isOnline ? 'Перейти в Офлайн' : 'Подключить Интернет'}
-            </button>
+            <div className={`w-full py-2.5 px-4 rounded-xl text-xs font-extrabold text-center ${isOnline ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20' : 'bg-rose-500/10 text-rose-400 border border-rose-500/20'}`}>
+              {isOnline ? 'Сервер доступен' : 'Работа с локальными данными'}
+            </div>
           </div>
         </div>
 

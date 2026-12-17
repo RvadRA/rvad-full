@@ -101,6 +101,8 @@ export interface SaleTransaction {
     productId: string;
     productName: string;
     quantity: number;
+    unit?: string;
+    baseQuantity?: number;
     priceBuy: number;
     priceSell: number;
     discountPercent: number;

@@ -799,6 +799,7 @@ COMMIT;`;
     e.preventDefault();
     if (!selectedEditProduct) return;
     
+    if (editPackageName.trim() && (!Number.isSafeInteger(Number(editPackageCount)) || Number(editPackageCount) <= 0)) { alert('Укажите, сколько единиц продажи входит во внешнюю тару.'); return; }
     if (!editName || !editBarcode) {
       alert('Пожалуйста, укажите название и штрих-код!');
       return;
@@ -1202,6 +1203,7 @@ COMMIT;`;
 
   const handleAddProductSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (newProdPackageName.trim() && (!Number.isSafeInteger(Number(newProdPackageCount)) || Number(newProdPackageCount) <= 0)) { alert('Укажите, сколько единиц продажи входит во внешнюю тару.'); return; }
     if (!newProdName || !newProdBarcode) {
       alert('Пожалуйста заполните Название и Штрихкод!');
       return;
@@ -1434,7 +1436,7 @@ COMMIT;`;
                       </td>
                       <td className="py-3 px-3 truncate text-slate-400 max-w-[120px] whitespace-nowrap">{p.category}</td>
                       <td className="py-3 px-3 text-right font-mono text-slate-400 whitespace-nowrap">{p.priceBuy} р.</td>
-                      <td className="py-3 px-3 text-right font-mono font-bold text-slate-200 whitespace-nowrap">{p.priceSell} р.</td>
+                      <td className="py-3 px-3 text-right font-mono font-bold text-slate-200 whitespace-nowrap">{p.priceSell} р. / {p.saleUnit || p.unit}</td>
                       <td className="py-3 px-3 text-right font-mono whitespace-nowrap">
                         <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold whitespace-nowrap inline-block ${
                            p.stock === 0
@@ -1443,7 +1445,7 @@ COMMIT;`;
                               ? 'bg-amber-500/10 text-amber-400 border border-amber-500/20'
                               : 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20'
                         }`}>
-                          {p.stock} {p.unit}
+                          {p.stock} {p.unit} · {Math.floor(p.stock / Math.max(1, p.saleUnitQuantity || 1))} {p.saleUnit || p.unit}
                         </span>
                       </td>
                      <td className="py-3 px-3 text-right whitespace-nowrap">
@@ -1570,7 +1572,7 @@ COMMIT;`;
                                 ? 'bg-amber-500/10 text-amber-400 border-amber-500/20'
                                 : 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20'
                           }`}>
-                            Остаток: {p.stock} {p.unit}
+                            Остаток: {p.stock} {p.unit} · {Math.floor(p.stock / Math.max(1, p.saleUnitQuantity || 1))} {p.saleUnit || p.unit}
                           </span>
                         </div>
                       </div>
@@ -1584,7 +1586,7 @@ COMMIT;`;
                       </div>
                       <div className="bg-[#000000]/10 p-2 rounded-xl border border-slate-800/40 shadow-inner">
                         <span className="text-[9px] uppercase font-mono font-bold text-slate-500 block">Продажная:</span>
-                        <span className="font-extrabold font-mono text-xs sm:text-sm text-emerald-400 mt-0.5 block">{p.priceSell} руб.</span>
+                        <span className="font-extrabold font-mono text-xs sm:text-sm text-emerald-400 mt-0.5 block">{p.priceSell} руб. / {p.saleUnit || p.unit}</span>
                       </div>
                     </div>
 

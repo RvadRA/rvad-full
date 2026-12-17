@@ -1,0 +1,144 @@
+name: RVAD RetailOS encrypted backups
+
+on:
+  schedule:
+    - cron: "15 2 * * *"
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "Backup now or restore an existing backup"
+        required: true
+        type: choice
+        options:
+          - backup
+          - restore
+        default: backup
+      backup_key:
+        description: "Required for restore, e.g. retailos/daily/retailos-2026-12-17T021500Z.dump.gpg"
+        required: false
+        type: string
+      confirmation:
+        description: 'For restore, enter exactly: RESTORE PRODUCTION'
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: retailos-database-backup
+  cancel-in-progress: false
+
+jobs:
+  backup:
+    if: github.event_name == 'schedule' || inputs.action == 'backup'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      DATABASE_URL: ${{ secrets.RETAILOS_DATABASE_URL }}
+      BACKUP_S3_ENDPOINT: ${{ secrets.BACKUP_S3_ENDPOINT }}
+      BACKUP_S3_BUCKET: ${{ secrets.BACKUP_S3_BUCKET }}
+      AWS_ACCESS_KEY_ID: ${{ secrets.BACKUP_S3_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.BACKUP_S3_SECRET_ACCESS_KEY }}
+      AWS_DEFAULT_REGION: ${{ secrets.BACKUP_S3_REGION }}
+      BACKUP_ENCRYPTION_PASSPHRASE: ${{ secrets.BACKUP_ENCRYPTION_PASSPHRASE }}
+    steps:
+      - name: Install PostgreSQL and S3 tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client awscli gnupg
+      - name: Validate backup configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+          for name in DATABASE_URL BACKUP_S3_ENDPOINT BACKUP_S3_BUCKET AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_DEFAULT_REGION BACKUP_ENCRYPTION_PASSPHRASE; do
+            if [[ -z "${!name:-}" ]]; then echo "::error::Missing required secret: $name"; exit 1; fi
+          done
+      - name: Create and encrypt PostgreSQL backup
+        id: create
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          dump="$RUNNER_TEMP/retailos.dump"
+          encrypted="$RUNNER_TEMP/retailos.dump.gpg"
+          passfile="$RUNNER_TEMP/backup-passphrase"
+          printf '%s' "$BACKUP_ENCRYPTION_PASSPHRASE" > "$passfile"
+          trap 'rm -f "$dump" "$encrypted" "$passfile"' EXIT
+          pg_dump --format=custom --no-owner --no-acl --file="$dump" "$DATABASE_URL"
+          gpg --batch --yes --pinentry-mode loopback --passphrase-file "$passfile" --symmetric --cipher-algo AES256 --output "$encrypted" "$dump"
+          key="retailos/daily/retailos-$(date -u +%Y-%m-%dT%H%M%SZ).dump.gpg"
+          aws s3 cp "$encrypted" "s3://$BACKUP_S3_BUCKET/$key" --endpoint-url "$BACKUP_S3_ENDPOINT" --only-show-errors
+          echo "backup_key=$key" >> "$GITHUB_OUTPUT"
+      - name: Enforce 12-month retention
+        shell: bash
+        run: |
+          set -euo pipefail
+          aws s3api list-objects-v2 --bucket "$BACKUP_S3_BUCKET" --prefix "retailos/" --endpoint-url "$BACKUP_S3_ENDPOINT" > "$RUNNER_TEMP/objects.json"
+          python3 - <<'PY'
+          import datetime, json, os, subprocess
+          data=json.load(open(os.environ["RUNNER_TEMP"] + "/objects.json"))
+          cutoff=datetime.datetime.now(datetime.timezone.utc)-datetime.timedelta(days=365)
+          for item in data.get("Contents", []):
+              modified=datetime.datetime.fromisoformat(item["LastModified"].replace("Z","+00:00"))
+              if modified < cutoff:
+                  subprocess.run([
+                      "aws","s3api","delete-object","--bucket",os.environ["BACKUP_S3_BUCKET"],
+                      "--key",item["Key"],"--endpoint-url",os.environ["BACKUP_S3_ENDPOINT"]
+                  ],check=True)
+          PY
+      - name: Report backup
+        run: echo "Encrypted database backup uploaded to s3://$BACKUP_S3_BUCKET/${{ steps.create.outputs.backup_key }}"
+
+  restore:
+    if: github.event_name == 'workflow_dispatch' && inputs.action == 'restore'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    environment: retailos-production-restore
+    env:
+      DATABASE_URL: ${{ secrets.RETAILOS_DATABASE_URL }}
+      BACKUP_S3_ENDPOINT: ${{ secrets.BACKUP_S3_ENDPOINT }}
+      BACKUP_S3_BUCKET: ${{ secrets.BACKUP_S3_BUCKET }}
+      AWS_ACCESS_KEY_ID: ${{ secrets.BACKUP_S3_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.BACKUP_S3_SECRET_ACCESS_KEY }}
+      AWS_DEFAULT_REGION: ${{ secrets.BACKUP_S3_REGION }}
+      BACKUP_ENCRYPTION_PASSPHRASE: ${{ secrets.BACKUP_ENCRYPTION_PASSPHRASE }}
+    steps:
+      - name: Require explicit production confirmation
+        shell: bash
+        env:
+          BACKUP_KEY: ${{ inputs.backup_key }}
+          CONFIRMATION: ${{ inputs.confirmation }}
+        run: |
+          set -euo pipefail
+          [[ "$CONFIRMATION" == "RESTORE PRODUCTION" ]] || { echo "::error::Type RESTORE PRODUCTION to confirm."; exit 1; }
+          [[ "$BACKUP_KEY" == retailos/* ]] || { echo "::error::Select a backup key under retailos/."; exit 1; }
+          [[ "$BACKUP_KEY" == *.dump.gpg ]] || { echo "::error::Backup must be an encrypted .dump.gpg file."; exit 1; }
+          for name in DATABASE_URL BACKUP_S3_ENDPOINT BACKUP_S3_BUCKET AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_DEFAULT_REGION BACKUP_ENCRYPTION_PASSPHRASE; do
+            if [[ -z "${!name:-}" ]]; then echo "::error::Missing required secret: $name"; exit 1; fi
+          done
+      - name: Install PostgreSQL and S3 tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client awscli gnupg
+      - name: Create safety backup before restore
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          pg_dump --format=custom --no-owner --no-acl --file="$RUNNER_TEMP/pre-restore.dump" "$DATABASE_URL"
+          printf '%s' "$BACKUP_ENCRYPTION_PASSPHRASE" > "$RUNNER_TEMP/backup-passphrase"
+          gpg --batch --yes --pinentry-mode loopback --passphrase-file "$RUNNER_TEMP/backup-passphrase" --symmetric --cipher-algo AES256 --output "$RUNNER_TEMP/pre-restore.dump.gpg" "$RUNNER_TEMP/pre-restore.dump"
+          key="retailos/pre-restore/pre-restore-$(date -u +%Y-%m-%dT%H%M%SZ).dump.gpg"
+          aws s3 cp "$RUNNER_TEMP/pre-restore.dump.gpg" "s3://$BACKUP_S3_BUCKET/$key" --endpoint-url "$BACKUP_S3_ENDPOINT" --only-show-errors
+      - name: Download, decrypt and restore selected backup
+        shell: bash
+        env:
+          BACKUP_KEY: ${{ inputs.backup_key }}
+        run: |
+          set -euo pipefail
+          umask 077
+          printf '%s' "$BACKUP_ENCRYPTION_PASSPHRASE" > "$RUNNER_TEMP/backup-passphrase"
+          aws s3 cp "s3://$BACKUP_S3_BUCKET/$BACKUP_KEY" "$RUNNER_TEMP/selected.dump.gpg" --endpoint-url "$BACKUP_S3_ENDPOINT" --only-show-errors
+          gpg --batch --yes --pinentry-mode loopback --passphrase-file "$RUNNER_TEMP/backup-passphrase" --decrypt --output "$RUNNER_TEMP/selected.dump" "$RUNNER_TEMP/selected.dump.gpg"
+          pg_restore --dbname="$DATABASE_URL" --clean --if-exists --no-owner --no-acl --exit-on-error "$RUNNER_TEMP/selected.dump"

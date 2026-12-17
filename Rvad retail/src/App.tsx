@@ -918,6 +918,7 @@ function AppContent() {
       productName: item.product.name,
       quantity: item.quantity,
       unit: item.product.saleUnit || item.product.unit,
+      baseQuantity: item.quantity * Math.max(1, item.product.saleUnitQuantity || 1),
       priceBuy: item.product.priceBuy,
       priceSell: Math.round(item.customPrice ?? item.product.priceSell),
       discountPercent: item.discountPercent

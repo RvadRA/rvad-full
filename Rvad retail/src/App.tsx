@@ -1660,6 +1660,44 @@ function AppContent() {
     void handleTriggerSync(false);
   }, [isOnline, syncQueue.length, isSyncing]);
 
+  const handleRestoreOfflineBackups = async () => {
+    if (!isOnline) {
+      setTelegramToast({ message: 'Для восстановления резервных копий необходимо подключение к серверу.', type: 'OFFLINE' });
+      return;
+    }
+    try {
+      const backups = await api.backups.getOfflineSnapshots();
+      const stored = await getOfflineQueue();
+      const knownIds = new Set(stored.map(task => task.id));
+      const recovered = backups.flatMap(backup => Array.isArray(backup.snapshot?.queue) ? backup.snapshot.queue : [])
+        .filter(task => task && typeof task.id === 'string' && !knownIds.has(task.id));
+      if (recovered.length === 0) {
+        setTelegramToast({ message: 'Новых офлайн-операций в резервных копиях нет.', type: 'ONLINE' });
+        return;
+      }
+      await Promise.all(recovered.map(task => enqueueOfflineTask({
+        ...task,
+        createdAt: task.createdAt || task.timestamp || new Date().toISOString(),
+        status: task.status === 'CONFLICT' ? 'CONFLICT' : 'PENDING',
+        attempts: Number.isFinite(task.attempts) ? task.attempts : 0,
+      })));
+      const merged = await getOfflineQueue();
+      setSyncQueue(merged.map(task => ({
+        id: task.id,
+        type: task.type as SyncTask['type'],
+        payload: task.payload,
+        timestamp: task.createdAt,
+        status: task.status === 'CONFLICT' ? 'CONFLICT' : 'PENDING',
+        attempts: task.attempts,
+        lastError: task.lastError,
+      })));
+      setSyncLogs(previous => [...previous, `[ВОССТАНОВЛЕНИЕ] Из резервных копий восстановлено операций: ${recovered.length}.`]);
+      setTelegramToast({ message: `Восстановлено офлайн-операций: ${recovered.length}. Проверьте очередь перед синхронизацией.`, type: 'ONLINE' });
+    } catch (error: any) {
+      setTelegramToast({ message: error?.message || 'Не удалось восстановить офлайн-операции.', type: 'OFFLINE' });
+    }
+  };
+
   const handleClearQueue = async () => {
     if (window.confirm('Внимание! Вы хотите безвозвратно стереть офлайн-очередь?')) {
       const tasks = await getOfflineQueue();
@@ -2646,6 +2684,7 @@ function AppContent() {
               isSyncing={isSyncing}
               syncLogs={syncLogs}
               onTriggerSync={handleTriggerSync}
+              onRestoreBackups={currentRole === UserRole.OWNER || currentRole === UserRole.ADMIN ? handleRestoreOfflineBackups : undefined}
               onClearQueue={handleClearQueue}
               products={products}
               sales={sales}

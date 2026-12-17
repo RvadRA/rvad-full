@@ -1142,7 +1142,7 @@ export default function POS({ products, customers, sales, isOnline, onAddTransac
                                 <div key={index} className="flex justify-between text-xs py-1.5 font-mono">
                                   <div className="text-slate-200 flex flex-col">
                                     <span className="font-bold text-slate-200">{item.productName}</span>
-                                    <span className="text-[10px] text-slate-500">{item.quantity} шт x {item.priceSell} руб.</span>
+                                    <span className="text-[10px] text-slate-500">{item.quantity} {item.unit || item.product?.saleUnit || item.product?.unit || 'шт.'} x {item.priceSell} руб.</span>
                                   </div>
                                   <span className="font-bold text-slate-300 self-end">{(item.priceSell * item.quantity)} руб.</span>
                                 </div>
@@ -1864,7 +1864,7 @@ export default function POS({ products, customers, sales, isOnline, onAddTransac
 
                     <div className="flex items-end justify-between mt-1">
                       <span className="font-black text-sm text-white tracking-tight">
-                        {p.priceSell} <span className="text-[10px] text-slate-500 ml-0.5 font-semibold font-mono">руб.</span>
+                        {p.priceSell} <span className="text-[10px] text-slate-500 ml-0.5 font-semibold font-mono">руб. / {p.saleUnit || p.unit}</span>
                       </span>
                       <span className="text-[9px] font-mono text-slate-500 block truncate max-w-[50%] text-right">
                         Арт: <span className="text-slate-400 font-bold">{p.sku}</span>

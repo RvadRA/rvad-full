@@ -148,3 +148,24 @@ function transactionDone(tx: IDBTransaction): Promise<void> {
     tx.onabort = () => reject(tx.error || new Error('Сохранение данных отменено.'));
   });
 }
+
+
+/** Export all IndexedDB offline data for a remote recovery snapshot. */
+export async function exportOfflineState(): Promise<{
+  records: Array<{ key: string; value: unknown; updatedAt?: string }>;
+  queue: OfflineQueueRecord[];
+  notifications: OfflineNotification[];
+}> {
+  const db = await openDatabase();
+  const tx = db.transaction([STORES.records, STORES.queue, STORES.notifications], 'readonly');
+  const [records, queue, notifications] = await Promise.all([
+    requestResult<Array<{ key: string; value: unknown; updatedAt?: string }>>(tx.objectStore(STORES.records).getAll()),
+    requestResult<OfflineQueueRecord[]>(tx.objectStore(STORES.queue).getAll()),
+    requestResult<OfflineNotification[]>(tx.objectStore(STORES.notifications).getAll()),
+  ]);
+  return {
+    records,
+    queue: queue.sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id)),
+    notifications,
+  };
+}

@@ -965,7 +965,7 @@ function AppContent() {
       const currentProducts = queryClient.getQueryData<Product[]>(['products']) || products;
       const nextProducts = currentProducts.map(product => {
         const soldQuantity = itemsForSale.filter(item => item.productId === product.id)
-          .reduce((sum, item) => sum + item.quantity, 0);
+          .reduce((sum, item) => sum + item.quantity * Math.max(1, product.saleUnitQuantity || 1), 0);
         return soldQuantity > 0
           ? { ...product, stock: Math.max(0, product.stock - soldQuantity) }
           : product;

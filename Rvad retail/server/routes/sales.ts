@@ -109,9 +109,13 @@ router.post('/', requireAuth([UserRole.OWNER, UserRole.ADMIN, UserRole.CASHIER])
 
       for (let index = 0; index < items.length; index += 1) {
         const item = items[index];
+        const [productConfig] = await tx.select({ saleUnitQuantity: products.saleUnitQuantity }).from(products).where(eq(products.id, item.productId));
+        if (!productConfig) throw new Error(`Product ${item.productId} not found`);
+        const stockQuantity = item.quantity * (productConfig.saleUnitQuantity || 1);
+        if (!Number.isSafeInteger(stockQuantity) || stockQuantity <= 0) throw new Error('INVALID_SALE_UNIT_QUANTITY');
         const updatedProducts = await tx.update(products)
-          .set({ stock: sql`${products.stock} - ${item.quantity}` })
-          .where(sql`${products.id} = ${item.productId} AND ${products.stock} >= ${item.quantity}`)
+          .set({ stock: sql`${products.stock} - ${stockQuantity}` })
+          .where(sql`${products.id} = ${item.productId} AND ${products.stock} >= ${stockQuantity}`)
           .returning({ stock: products.stock, name: products.name });
         if (updatedProducts.length === 0) {
           const existingProduct = await tx.select({ id: products.id }).from(products).where(eq(products.id, item.productId));
@@ -123,7 +127,7 @@ router.post('/', requireAuth([UserRole.OWNER, UserRole.ADMIN, UserRole.CASHIER])
           id: `sale-${saleId}-${index}`,
           productId: item.productId,
           productName: updatedProduct.name,
-          oldStock: updatedProduct.stock + item.quantity,
+          oldStock: updatedProduct.stock + stockQuantity,
           newStock: updatedProduct.stock,
           type: 'SALE',
           timestamp: saleTimestamp,

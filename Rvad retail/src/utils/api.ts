@@ -338,6 +338,9 @@ export const api = {
   },
 
   backups: {
+    getOfflineSnapshots(): Promise<Array<{ id: string; employeeId: string; deviceId: string; snapshot: { queue?: any[] }; updatedAt: string }>> {
+      return apiRequest('/api/backups/offline-snapshots');
+    },
     uploadOfflineSnapshot(deviceId: string, snapshot: unknown): Promise<{ ok: boolean; storedAt: string }> {
       return apiRequest('/api/backups/offline-snapshot', {
         method: 'PUT',

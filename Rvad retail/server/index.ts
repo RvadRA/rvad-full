@@ -6,7 +6,7 @@ import { createServer as createViteServer } from 'vite';
 import dotenv from 'dotenv';
 import { db } from './db/connection';
 import { employees, products, categories, productReviews } from './db/schema';
-import { eq, ilike, and, or, desc } from 'drizzle-orm';
+import { eq, ilike, and, or, desc, sql } from 'drizzle-orm';
 import jwt from 'jsonwebtoken';
 
 // Import routes
@@ -51,6 +51,18 @@ async function startServer() {
   app.use((req, res, next) => {
     console.log(`[HTTP] ${req.method} ${req.url}`);
     next();
+  });
+
+  // Lightweight readiness endpoint used by the PWA to distinguish device connectivity
+  // from actual API and PostgreSQL availability. Never exposes DATABASE_URL or credentials.
+  app.get('/api/health', async (_req, res) => {
+    try {
+      await db.execute(sql`SELECT 1`);
+      return res.status(200).json({ ok: true, api: 'ok', database: 'ok', timestamp: new Date().toISOString() });
+    } catch (error: any) {
+      console.error('[HEALTH] PostgreSQL check failed:', error?.message || error);
+      return res.status(503).json({ ok: false, api: 'ok', database: 'unavailable', timestamp: new Date().toISOString() });
+    }
   });
 
   // CORS — allows the customer storefront browser app to call this API

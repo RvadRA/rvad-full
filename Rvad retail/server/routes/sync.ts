@@ -8,6 +8,17 @@ import { UserRole } from '../../src/types';
 
 const router = Router();
 
+router.get('/backups/offline-snapshots', requireAuth([UserRole.OWNER, UserRole.ADMIN]), async (_req: any, res) => {
+  try {
+    const snapshots = await db.select().from(offlineBackupSnapshots);
+    return res.json(snapshots);
+  } catch (error: any) {
+    console.error('[BACKUP] Failed to read offline device snapshots:', error?.message || error);
+    return res.status(500).json({ error: 'Не удалось получить резервные копии офлайн-операций.' });
+  }
+});
+
+
 // Preserve the device's IndexedDB queue and cached records on the server before
 // reconnect synchronization can remove successfully replayed local tasks.
 router.put('/backups/offline-snapshot', requireAuth(), async (req: any, res) => {

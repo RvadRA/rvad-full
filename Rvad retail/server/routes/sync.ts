@@ -1,11 +1,39 @@
 import { Router } from 'express';
 import { db } from '../db/connection';
-import { syncTasks, saleTransactions, products, customers, stockCorrectionLogs, securityAuditLogs, debtPayments, employees, businessExpenses, suppliers, categories } from '../db/schema';
+import { offlineBackupSnapshots, syncTasks, saleTransactions, products, customers, stockCorrectionLogs, securityAuditLogs, debtPayments, employees, businessExpenses, suppliers, categories } from '../db/schema';
 import { eq, sql } from 'drizzle-orm';
 import { requireAuth } from '../middleware/requireAuth';
 import { UserRole } from '../../src/types';
 
+
 const router = Router();
+
+// Preserve the device's IndexedDB queue and cached records on the server before
+// reconnect synchronization can remove successfully replayed local tasks.
+router.put('/backups/offline-snapshot', requireAuth(), async (req: any, res) => {
+  try {
+    const { deviceId, snapshot } = req.body || {};
+    if (typeof deviceId !== 'string' || !/^[a-zA-Z0-9._:-]{8,128}$/.test(deviceId)) {
+      return res.status(400).json({ error: 'Некорректный идентификатор устройства.' });
+    }
+    if (!snapshot || typeof snapshot !== 'object' || !Array.isArray(snapshot.queue)) {
+      return res.status(400).json({ error: 'Некорректный снимок офлайн-данных.' });
+    }
+    const employeeId = req.user.id;
+    const id = `${employeeId}:${deviceId}`;
+    await db.insert(offlineBackupSnapshots).values({
+      id, employeeId, deviceId, snapshot, updatedAt: new Date(),
+    }).onConflictDoUpdate({
+      target: offlineBackupSnapshots.id,
+      set: { snapshot, updatedAt: new Date() },
+    });
+    return res.json({ ok: true, storedAt: new Date().toISOString() });
+  } catch (error: any) {
+    console.error('[BACKUP] Failed to store offline device snapshot:', error?.message || error);
+    return res.status(500).json({ error: 'Не удалось сохранить резервную копию офлайн-данных.' });
+  }
+});
+
 
 // GET all pending sync tasks
 router.get('/pending', requireAuth(), async (req, res) => {

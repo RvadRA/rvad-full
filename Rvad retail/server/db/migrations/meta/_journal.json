@@ -29,6 +29,13 @@
       "when": 1797350400000,
       "tag": "0003_storefront_stock_requests",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1797552000000,
+      "tag": "0004_offline_backup_snapshots",
+      "breakpoints": true
     }
   ]
 }

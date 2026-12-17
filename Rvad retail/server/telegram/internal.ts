@@ -48,10 +48,11 @@ export async function handleInternalBotUpdate(token: string, message: any) {
   // or an active employee explicitly assigned the OWNER role may use this bot.
   const ownerChatIds = new Set<number>(registeredOwnerChatIds);
   try {
-    const owners = await db.select({ telegramChatId: employees.telegramChatId })
+    const owners = await db.select({ telegramChatId: employees.telegramChatId, role: employees.role })
       .from(employees)
       .where(eq(employees.status, 'ACTIVE'));
     for (const owner of owners) {
+      if (owner.role !== 'OWNER') continue;
       if (owner.telegramChatId) {
         const id = Number(owner.telegramChatId);
         if (Number.isSafeInteger(id) && id > 0) ownerChatIds.add(id);
@@ -69,7 +70,7 @@ export async function handleInternalBotUpdate(token: string, message: any) {
     keyboard: [
       [{ text: "📋 сводка status" }, { text: "💰 финансы revenue" }],
       [{ text: "🛍️ заказы orders" }, { text: "📉 дефицит low_stock" }],
-      [{ text: "⚡ тест событий alerts" }]
+      [{ text: "⚡ тест событий alerts" }, { text: "🗄️ резервная копия backup" }]
     ],
     resize_keyboard: true,
     one_time_keyboard: false

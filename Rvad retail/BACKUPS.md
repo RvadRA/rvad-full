@@ -41,3 +41,22 @@ The app keeps IndexedDB as the local source of truth. When connected, it uploads
 ## Important deployment step
 
 Run the Drizzle migration before deploying the app code so the `offline_backup_snapshots` table exists. The app does not silently delete local queue items when snapshot upload fails.
+
+
+## Telegram owner notifications and on-demand backup
+
+The scheduled daily backup sends the encrypted backup file to the configured owner Telegram chat after upload and verification. If the file is larger than Telegram's upload limit, the bot sends a time-limited (7-day) download link. Failed scheduled/manual backup jobs send a failure notification.
+
+The internal owner bot also supports `/backup`. The command starts the GitHub Actions backup workflow; the bot sends the resulting encrypted file to the owner chat when ready. The workflow must already exist on the repository's default branch (merge this PR before using `/backup`).
+
+Add these additional GitHub Actions repository secrets:
+- `TELEGRAM_BOT_TOKEN_INTERNAL` — token of the internal owner bot.
+- `OWNER_TELEGRAM_CHAT_ID` — numeric Telegram chat ID of the owner.
+
+Add this server deployment environment variable:
+- `GITHUB_BACKUP_DISPATCH_TOKEN` — GitHub fine-grained PAT with Actions: Read and write for this repository. Store only in the server's environment, never in the frontend or Git repository.
+- Optional `GITHUB_BACKUP_REPOSITORY` (defaults to `RVadRA/rvad-full`) and `GITHUB_BACKUP_REF` (defaults to `main`).
+
+**Security:** the internal bot no longer auto-registers arbitrary chats as owners. Only the chat ID configured in `OWNER_TELEGRAM_CHAT_ID` or an active employee with an explicitly linked Telegram account and OWNER role can use owner commands. Link the owner's Telegram chat to the OWNER employee record before use.
+
+The Telegram-delivered file is encrypted with `BACKUP_ENCRYPTION_PASSPHRASE`; keep that passphrase in a password manager. Never send the passphrase through the bot.

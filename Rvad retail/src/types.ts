@@ -22,7 +22,12 @@ export interface Product {
   priceWholesale?: number;// Оптовая цена
   stock: number;          // Текущий остаток
   minStock: number;       // Минимальный остаток для оповещения
-  unit: string;           // Ед. измерения (шт, кг, кв.м)
+  unit: string;           // Базовая единица хранения
+  saleUnit?: string;
+  saleUnitQuantity?: number;
+  purchasePackageName?: string | null;
+  purchasePackageSaleUnitCount?: number | null;
+  purchasePackagePrice?: number | null;
   supplierId: string;
   responsibleEmployeeId?: string; // Responsible employee for this product
   isPromo?: boolean;
@@ -96,6 +101,8 @@ export interface SaleTransaction {
     productId: string;
     productName: string;
     quantity: number;
+    unit?: string;
+    baseQuantity?: number;
     priceBuy: number;
     priceSell: number;
     discountPercent: number;

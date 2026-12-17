@@ -785,6 +785,8 @@ export default function POS({ products, customers, sales, isOnline, onAddTransac
     showToast(checked ? "Активирован ОПТОВЫЙ режим продаж" : "Активирован РОЗНИЧНЫЙ режим", "success");
   };
 
+  const availableSaleUnits = (product: Product) => Math.floor(product.stock / Math.max(1, product.saleUnitQuantity || 1));
+
   const handleAddById = (productId: string) => {
     const p = products.find(prod => prod.id === productId);
     if (!p) return;
@@ -793,7 +795,7 @@ export default function POS({ products, customers, sales, isOnline, onAddTransac
     const existing = cart.find(item => item.product.id === productId);
     const currentQty = existing ? existing.quantity : 0;
 
-    if (currentQty >= p.stock) {
+    if (currentQty >= availableSaleUnits(p)) {
       showToast(`Ошибка: Товар ${p.name} закончился на складе!`, 'error');
       soundEngine.playError();
       soundEngine.speak(`Ошибка, товар ${p.name} закончился на складе`);
@@ -1140,7 +1142,7 @@ export default function POS({ products, customers, sales, isOnline, onAddTransac
                                 <div key={index} className="flex justify-between text-xs py-1.5 font-mono">
                                   <div className="text-slate-200 flex flex-col">
                                     <span className="font-bold text-slate-200">{item.productName}</span>
-                                    <span className="text-[10px] text-slate-500">{item.quantity} шт x {item.priceSell} руб.</span>
+                                    <span className="text-[10px] text-slate-500">{item.quantity} {item.unit || 'шт.'} x {item.priceSell} руб.</span>
                                   </div>
                                   <span className="font-bold text-slate-300 self-end">{(item.priceSell * item.quantity)} руб.</span>
                                 </div>
@@ -1333,7 +1335,7 @@ export default function POS({ products, customers, sales, isOnline, onAddTransac
                   {cart.map((item) => {
                     const itemTotal = (item.customPrice ?? item.product.priceSell) * item.quantity;
                     const minAllowedPrice = item.product.priceWholesale ?? Math.round(item.product.priceBuy * 1.25);
-                    const isUnderstock = item.product.stock < item.quantity;
+                    const isUnderstock = availableSaleUnits(item.product) < item.quantity;
                     const isBelowLimit = isWholesale && (item.customPrice ?? item.product.priceSell) < minAllowedPrice;
 
                     return (
@@ -1371,7 +1373,7 @@ export default function POS({ products, customers, sales, isOnline, onAddTransac
                               {isUnderstock && (
                                 <span className="text-[9px] bg-rose-500/10 text-rose-455 text-rose-400 font-extrabold px-1.5 py-0.5 rounded-full border border-rose-500/20 flex items-center gap-0.5 shrink-0" title="Малый остаток на складе!">
                                   <AlertCircle className="w-2.5 h-2.5 text-rose-400" />
-                                  {item.product.stock} {item.product.unit}
+                                  {availableSaleUnits(item.product)} {item.product.saleUnit || item.product.unit} ({item.product.stock} {item.product.unit})
                                 </span>
                               )}
                             </div>
@@ -1415,7 +1417,7 @@ export default function POS({ products, customers, sales, isOnline, onAddTransac
                                   )}
                                 </div>
                                 <span className="text-[10px] text-slate-500 font-mono self-end pb-1 inline-block shrink-0">
-                                  Базовая розница: {item.product.priceSell} руб | за {item.product.unit}
+                                  Цена продажи: {item.product.priceSell} руб | за {item.product.saleUnit || item.product.unit}
                                 </span>
                               </div>
                             ) : (
@@ -1426,7 +1428,7 @@ export default function POS({ products, customers, sales, isOnline, onAddTransac
                                 </span>
                                 <span className="text-slate-700 font-mono">|</span>
                                 <span className="text-slate-400 font-bold">
-                                  За единицу: <span className="text-slate-300 font-mono">{item.product.unit}</span>
+                                  За единицу: <span className="text-slate-300 font-mono">{item.product.saleUnit || item.product.unit}</span>
                                 </span>
                               </div>
                             )}
@@ -1456,7 +1458,7 @@ export default function POS({ products, customers, sales, isOnline, onAddTransac
                                 type="button"
                                 onClick={() => {
                                   const p = products.find(prod => prod.id === item.product.id);
-                                  if (p && item.quantity >= p.stock) {
+                                  if (p && item.quantity >= availableSaleUnits(p)) {
                                     showToast(`Ошибка: Товар ${p.name} закончился на складе!`, 'error');
                                     return;
                                   }
@@ -1811,8 +1813,9 @@ export default function POS({ products, customers, sales, isOnline, onAddTransac
             </div>
           ) : (
             filterProducts.map((p) => {
-              const isOutOfStock = p.stock <= 0;
-              const stockLevel = p.stock > 10 ? 'high' : p.stock > 0 ? 'low' : 'out';
+              const saleStock = availableSaleUnits(p);
+              const isOutOfStock = saleStock <= 0;
+              const stockLevel = saleStock > 10 ? 'high' : saleStock > 0 ? 'low' : 'out';
               const cartItem = cart.find(item => item.product.id === p.id);
               const isInCart = !!cartItem;
 
@@ -1849,7 +1852,7 @@ export default function POS({ products, customers, sales, isOnline, onAddTransac
                           stockLevel === 'low' ? 'bg-amber-400 shadow-[0_0_6px_rgba(251,191,36,0.8)]' :
                             'bg-rose-400 shadow-[0_0_6px_rgba(244,63,94,0.8)]'
                         }`} />
-                      {isOutOfStock ? 'НЕТ ПРОД' : `В НАЛИЧИИ: ${p.stock}`}
+                      {isOutOfStock ? 'НЕТ ПРОД' : `В НАЛИЧИИ: ${saleStock} ${p.saleUnit || p.unit}`} · {p.stock} {p.unit}
                     </div>
                   </div>
 
@@ -1858,10 +1861,11 @@ export default function POS({ products, customers, sales, isOnline, onAddTransac
                     <div className="font-bold text-xs leading-tight line-clamp-2 text-slate-200 min-h-[32px] group-hover:text-blue-300 transition-colors">
                       {p.name}
                     </div>
+                    {p.purchasePackageName && p.purchasePackageSaleUnitCount ? <div className="text-[9px] text-slate-500">Поставка: {p.purchasePackageSaleUnitCount} {p.saleUnit || p.unit} / {p.purchasePackageName}</div> : null}
 
                     <div className="flex items-end justify-between mt-1">
                       <span className="font-black text-sm text-white tracking-tight">
-                        {p.priceSell} <span className="text-[10px] text-slate-500 ml-0.5 font-semibold font-mono">руб.</span>
+                        {p.priceSell} <span className="text-[10px] text-slate-500 ml-0.5 font-semibold font-mono">руб. / {p.saleUnit || p.unit}</span>
                       </span>
                       <span className="text-[9px] font-mono text-slate-500 block truncate max-w-[50%] text-right">
                         Арт: <span className="text-slate-400 font-bold">{p.sku}</span>

@@ -129,6 +129,11 @@ export default function Inventory({
   const [editPriceWholesale, setEditPriceWholesale] = useState('');
   const [editMinStock, setEditMinStock] = useState('');
   const [editUnit, setEditUnit] = useState('шт.');
+  const [editSaleUnit, setEditSaleUnit] = useState('шт.');
+  const [editSaleUnitQuantity, setEditSaleUnitQuantity] = useState('1');
+  const [editPackageName, setEditPackageName] = useState('');
+  const [editPackageCount, setEditPackageCount] = useState('');
+  const [editPackagePrice, setEditPackagePrice] = useState('');
   const [editSupplierId, setEditSupplierId] = useState('');
   const [editResponsibleEmployeeId, setEditResponsibleEmployeeId] = useState('');
   const [editIsPromo, setEditIsPromo] = useState(false);
@@ -169,6 +174,11 @@ export default function Inventory({
   const [newProdStock, setNewProdStock] = useState(20);
   const [newProdMinStock, setNewProdMinStock] = useState(5);
   const [newProdUnit, setNewProdUnit] = useState('шт');
+  const [newProdSaleUnit, setNewProdSaleUnit] = useState('шт');
+  const [newProdSaleUnitQuantity, setNewProdSaleUnitQuantity] = useState('1');
+  const [newProdPackageName, setNewProdPackageName] = useState('');
+  const [newProdPackageCount, setNewProdPackageCount] = useState('');
+  const [newProdPackagePrice, setNewProdPackagePrice] = useState('');
   const [isUploading, setIsUploading] = useState(false);
   const [newProdSupplier, setNewProdSupplier] = useState(suppliers[0]?.id || 'sup-1');
   const [newProdResponsibleEmployeeId, setNewProdResponsibleEmployeeId] = useState('');
@@ -789,6 +799,7 @@ COMMIT;`;
     e.preventDefault();
     if (!selectedEditProduct) return;
     
+    if (editPackageName.trim() && (!Number.isSafeInteger(Number(editPackageCount)) || Number(editPackageCount) <= 0)) { alert('Укажите, сколько единиц продажи входит во внешнюю тару.'); return; }
     if (!editName || !editBarcode) {
       alert('Пожалуйста, укажите название и штрих-код!');
       return;
@@ -801,11 +812,16 @@ COMMIT;`;
       sku: editSku,
       category: editCategory,
       imageUrl: editImageUrl || undefined,
-      priceBuy: Number(editPriceBuy) || 0,
+      priceBuy: editPackageName.trim() && Number(editPackageCount) > 0 && editPackagePrice !== '' ? Math.round(Number(editPackagePrice) / Number(editPackageCount)) : (Number(editPriceBuy) || 0),
       priceSell: Number(editPriceSell) || 0,
       priceWholesale: Number(editPriceWholesale) || Math.round((Number(editPriceBuy) || 0) * 1.25),
       minStock: Number(editMinStock) || 0,
       unit: editUnit,
+      saleUnit: editSaleUnit.trim() || editUnit,
+      saleUnitQuantity: Math.max(1, Math.floor(Number(editSaleUnitQuantity) || 1)),
+      purchasePackageName: editPackageName.trim() || null,
+      purchasePackageSaleUnitCount: editPackageName.trim() ? Math.max(1, Math.floor(Number(editPackageCount) || 1)) : null,
+      purchasePackagePrice: editPackageName.trim() && editPackagePrice !== '' ? Math.round(Number(editPackagePrice)) : null,
       supplierId: editSupplierId || undefined,
       responsibleEmployeeId: editResponsibleEmployeeId || undefined,
       isPromo: editIsPromo,
@@ -1187,6 +1203,7 @@ COMMIT;`;
 
   const handleAddProductSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (newProdPackageName.trim() && (!Number.isSafeInteger(Number(newProdPackageCount)) || Number(newProdPackageCount) <= 0)) { alert('Укажите, сколько единиц продажи входит во внешнюю тару.'); return; }
     if (!newProdName || !newProdBarcode) {
       alert('Пожалуйста заполните Название и Штрихкод!');
       return;
@@ -1201,12 +1218,17 @@ COMMIT;`;
       sku: newProdSKU || generateSKU(newProdCategory),
       category: newProdCategory,
       imageUrl: newProdImageUrl || undefined,
-      priceBuy: parsedBuy,
+      priceBuy: newProdPackageName.trim() && Number(newProdPackageCount) > 0 && newProdPackagePrice !== '' ? Math.round(Number(newProdPackagePrice) / Number(newProdPackageCount)) : parsedBuy,
       priceSell: parsedSell,
       priceWholesale: parsedWholesale || Math.round(parsedBuy * 1.25),
       stock: Number(newProdStock),
       minStock: Number(newProdMinStock),
-      unit: newProdUnit,
+      unit: newProdUnit.trim() || 'шт',
+      saleUnit: newProdSaleUnit.trim() || newProdUnit.trim() || 'шт',
+      saleUnitQuantity: Math.max(1, Math.floor(Number(newProdSaleUnitQuantity) || 1)),
+      purchasePackageName: newProdPackageName.trim() || null,
+      purchasePackageSaleUnitCount: newProdPackageName.trim() ? Math.max(1, Math.floor(Number(newProdPackageCount) || 1)) : null,
+      purchasePackagePrice: newProdPackageName.trim() && newProdPackagePrice !== '' ? Math.round(Number(newProdPackagePrice)) : null,
       supplierId: newProdSupplier,
       responsibleEmployeeId: newProdResponsibleEmployeeId || undefined,
       isPromo: newProdIsPromo,
@@ -1224,6 +1246,12 @@ COMMIT;`;
     setNewProdPriceWholesale('130');
     setNewProdSKU('');
     setNewProdStock(20);
+    setNewProdUnit('шт');
+    setNewProdSaleUnit('шт');
+    setNewProdSaleUnitQuantity('1');
+    setNewProdPackageName('');
+    setNewProdPackageCount('');
+    setNewProdPackagePrice('');
     setShowAddModal(false);
   };
 
@@ -1408,7 +1436,7 @@ COMMIT;`;
                       </td>
                       <td className="py-3 px-3 truncate text-slate-400 max-w-[120px] whitespace-nowrap">{p.category}</td>
                       <td className="py-3 px-3 text-right font-mono text-slate-400 whitespace-nowrap">{p.priceBuy} р.</td>
-                      <td className="py-3 px-3 text-right font-mono font-bold text-slate-200 whitespace-nowrap">{p.priceSell} р.</td>
+                      <td className="py-3 px-3 text-right font-mono font-bold text-slate-200 whitespace-nowrap">{p.priceSell} р. / {p.saleUnit || p.unit}</td>
                       <td className="py-3 px-3 text-right font-mono whitespace-nowrap">
                         <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold whitespace-nowrap inline-block ${
                            p.stock === 0
@@ -1417,7 +1445,7 @@ COMMIT;`;
                               ? 'bg-amber-500/10 text-amber-400 border border-amber-500/20'
                               : 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20'
                         }`}>
-                          {p.stock} {p.unit}
+                          {p.stock} {p.unit} · {Math.floor(p.stock / Math.max(1, p.saleUnitQuantity || 1))} {p.saleUnit || p.unit}{p.purchasePackageName && p.purchasePackageSaleUnitCount ? ` · ${p.purchasePackageName}: ${p.purchasePackageSaleUnitCount} ${p.saleUnit || p.unit}` : ''}
                         </span>
                       </td>
                      <td className="py-3 px-3 text-right whitespace-nowrap">
@@ -1447,6 +1475,11 @@ COMMIT;`;
                               setEditPriceWholesale(String(p.priceWholesale || Math.round(p.priceBuy * 1.25)));
                               setEditMinStock(String(p.minStock));
                               setEditUnit(p.unit);
+                              setEditSaleUnit(p.saleUnit || p.unit);
+                              setEditSaleUnitQuantity(String(p.saleUnitQuantity || 1));
+                              setEditPackageName(p.purchasePackageName || '');
+                              setEditPackageCount(String(p.purchasePackageSaleUnitCount || ''));
+                              setEditPackagePrice(String(p.purchasePackagePrice ?? ''));
                               setEditSupplierId(p.supplierId || '');
                               setEditResponsibleEmployeeId(p.responsibleEmployeeId || '');
                             }}
@@ -1539,7 +1572,7 @@ COMMIT;`;
                                 ? 'bg-amber-500/10 text-amber-400 border-amber-500/20'
                                 : 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20'
                           }`}>
-                            Остаток: {p.stock} {p.unit}
+                            Остаток: {p.stock} {p.unit} · {Math.floor(p.stock / Math.max(1, p.saleUnitQuantity || 1))} {p.saleUnit || p.unit}{p.purchasePackageName && p.purchasePackageSaleUnitCount ? ` · ${p.purchasePackageName}: ${p.purchasePackageSaleUnitCount} ${p.saleUnit || p.unit}` : ''}
                           </span>
                         </div>
                       </div>
@@ -1553,7 +1586,7 @@ COMMIT;`;
                       </div>
                       <div className="bg-[#000000]/10 p-2 rounded-xl border border-slate-800/40 shadow-inner">
                         <span className="text-[9px] uppercase font-mono font-bold text-slate-500 block">Продажная:</span>
-                        <span className="font-extrabold font-mono text-xs sm:text-sm text-emerald-400 mt-0.5 block">{p.priceSell} руб.</span>
+                        <span className="font-extrabold font-mono text-xs sm:text-sm text-emerald-400 mt-0.5 block">{p.priceSell} руб. / {p.saleUnit || p.unit}</span>
                       </div>
                     </div>
 
@@ -2115,9 +2148,23 @@ COMMIT;`;
                       </div>
                     </div>
 
+                    <div className="rounded-xl border border-blue-500/20 bg-blue-500/5 p-3 space-y-3">
+                      <div className="text-[11px] font-bold text-blue-300">ФАСОВКА И ЕДИНИЦЫ ПРОДАЖИ</div>
+                      <div className="grid grid-cols-2 gap-3">
+                        <label className="space-y-1"><span className="block text-slate-400">Продавать как</span><input value={newProdSaleUnit} onChange={e => setNewProdSaleUnit(e.target.value)} placeholder="пачка" className="w-full bg-[#1C1E26] border border-slate-800 p-2 rounded-xl text-slate-200" /></label>
+                        <label className="space-y-1"><span className="block text-slate-400">Базовых единиц в продаже</span><input type="number" min="1" step="1" value={newProdSaleUnitQuantity} onChange={e => setNewProdSaleUnitQuantity(e.target.value)} className="w-full bg-[#1C1E26] border border-slate-800 p-2 rounded-xl text-slate-200" /></label>
+                      </div>
+                      <div className="grid grid-cols-3 gap-2">
+                        <label className="space-y-1"><span className="block text-slate-400">Внешняя тара</span><input value={newProdPackageName} onChange={e => setNewProdPackageName(e.target.value)} placeholder="коробка" className="w-full min-w-0 bg-[#1C1E26] border border-slate-800 p-2 rounded-xl text-slate-200" /></label>
+                        <label className="space-y-1"><span className="block text-slate-400">Продаж в таре</span><input type="number" min="1" step="1" value={newProdPackageCount} onChange={e => setNewProdPackageCount(e.target.value)} placeholder="12" className="w-full min-w-0 bg-[#1C1E26] border border-slate-800 p-2 rounded-xl text-slate-200" /></label>
+                        <label className="space-y-1"><span className="block text-slate-400">Цена тары</span><input type="number" min="0" value={newProdPackagePrice} onChange={e => setNewProdPackagePrice(e.target.value)} placeholder="необязательно" className="w-full min-w-0 bg-[#1C1E26] border border-slate-800 p-2 rounded-xl text-slate-200" /></label>
+                      </div>
+                      <p className="text-[10px] text-slate-500">Например: базовая единица — штука, продажа — пачка из 100 штук, коробка — 10 пачек (1000 штук).</p>
+                    </div>
+
                     <div className="grid grid-cols-3 gap-3">
                       <div className="space-y-1">
-                        <label className="block text-slate-400 font-semibold text-[11px]">Цена закупа:</label>
+                        <label className="block text-slate-400 font-semibold text-[11px]" >Цена закупа за единицу продажи:</label>
                         <input
                           type="text"
                           value={newProdPriceBuy}
@@ -2434,21 +2481,20 @@ COMMIT;`;
 
                   <div className="space-y-1">
                     <label className="block text-slate-400 font-semibold font-mono text-[10.5px]">ЕДИНИЦА ИЗМЕРЕНИЯ:</label>
-                    <select
-                      value={editUnit}
-                      onChange={(e) => setEditUnit(e.target.value)}
-                      className="w-full bg-[#1C1E25] border border-slate-800 p-2.5 rounded-xl text-slate-200 focus:outline-none"
-                    >
-                      <option value="шт.">штука (шт.)</option>
-                      <option value="кг">килограмм (кг)</option>
-                      <option value="метр">метр (метр)</option>
-                      <option value="литр">литр (литр)</option>
-                      <option value="упак.">упаковка (упак.)</option>
-                    </select>
+                    <input value={editUnit} onChange={e => setEditUnit(e.target.value)} placeholder="шт, г, кг, мл, м..." className="w-full bg-[#1C1E25] border border-slate-800 p-2.5 rounded-xl text-slate-200" />
+                    <div className="grid grid-cols-2 gap-2 mt-2">
+                      <label className="space-y-1"><span className="block text-slate-500 text-[10px]">Продавать как</span><input value={editSaleUnit} onChange={e => setEditSaleUnit(e.target.value)} className="w-full bg-[#1C1E26] border border-slate-800 p-2 rounded-lg text-slate-200" /></label>
+                      <label className="space-y-1"><span className="block text-slate-500 text-[10px]">Базовых единиц</span><input type="number" min="1" step="1" value={editSaleUnitQuantity} onChange={e => setEditSaleUnitQuantity(e.target.value)} className="w-full bg-[#1C1E26] border border-slate-800 p-2 rounded-lg text-slate-200" /></label>
+                    </div>
+                    <div className="grid grid-cols-3 gap-2 mt-2">
+                      <label className="space-y-1"><span className="block text-slate-500 text-[10px]">Внешняя тара</span><input value={editPackageName} onChange={e => setEditPackageName(e.target.value)} placeholder="коробка" className="w-full min-w-0 bg-[#1C1E26] border border-slate-800 p-2 rounded-lg text-slate-200" /></label>
+                      <label className="space-y-1"><span className="block text-slate-500 text-[10px]">Продаж в таре</span><input type="number" min="1" value={editPackageCount} onChange={e => setEditPackageCount(e.target.value)} className="w-full min-w-0 bg-[#1C1E26] border border-slate-800 p-2 rounded-lg text-slate-200" /></label>
+                      <label className="space-y-1"><span className="block text-slate-500 text-[10px]">Цена тары</span><input type="number" min="0" value={editPackagePrice} onChange={e => setEditPackagePrice(e.target.value)} className="w-full min-w-0 bg-[#1C1E26] border border-slate-800 p-2 rounded-lg text-slate-200" /></label>
+                    </div>
                   </div>
 
                   <div className="space-y-1">
-                    <label className="block text-emerald-500 font-semibold font-mono text-[10.5px]">ЦЕНА ЗАКУПКИ (РУБ.):</label>
+                    <label className="block text-emerald-500 font-semibold font-mono text-[10.5px]">ЦЕНА ЗАКУПКИ ЗА ЕДИНИЦУ ПРОДАЖИ (РУБ.):</label>
                     <input
                       type="number"
                       value={editPriceBuy}

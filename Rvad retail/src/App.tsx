@@ -917,6 +917,8 @@ function AppContent() {
       productId: item.product.id,
       productName: item.product.name,
       quantity: item.quantity,
+      unit: item.product.saleUnit || item.product.unit,
+      baseQuantity: item.quantity * Math.max(1, item.product.saleUnitQuantity || 1),
       priceBuy: item.product.priceBuy,
       priceSell: Math.round(item.customPrice ?? item.product.priceSell),
       discountPercent: item.discountPercent
@@ -965,7 +967,7 @@ function AppContent() {
       const currentProducts = queryClient.getQueryData<Product[]>(['products']) || products;
       const nextProducts = currentProducts.map(product => {
         const soldQuantity = itemsForSale.filter(item => item.productId === product.id)
-          .reduce((sum, item) => sum + item.quantity, 0);
+          .reduce((sum, item) => sum + item.quantity * Math.max(1, product.saleUnitQuantity || 1), 0);
         return soldQuantity > 0
           ? { ...product, stock: Math.max(0, product.stock - soldQuantity) }
           : product;

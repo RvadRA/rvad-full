@@ -66,7 +66,12 @@ export const products = pgTable('products', {
   priceWholesale: integer('price_wholesale'),
   stock: integer('stock').notNull(),
   minStock: integer('min_stock').default(5).notNull(),
-  unit: text('unit').notNull(), // 'шт', 'кг', 'кв.м'
+  unit: text('unit').notNull(), // Canonical stock unit
+  saleUnit: text('sale_unit'),
+  saleUnitQuantity: integer('sale_unit_quantity').notNull().default(1),
+  purchasePackageName: text('purchase_package_name'),
+  purchasePackageSaleUnitCount: integer('purchase_package_sale_unit_count'),
+  purchasePackagePrice: integer('purchase_package_price'),
   supplierId: text('supplier_id').references(() => suppliers.id, { onDelete: 'set null' }),
   responsibleEmployeeId: text('responsible_employee_id').references(() => employees.id, { onDelete: 'set null' }),
   originalPriceSell: integer('original_price_sell'),
@@ -82,6 +87,8 @@ export const saleTransactions = pgTable('sale_transactions', {
     productId: string;
     productName: string;
     quantity: number;
+    unit?: string;
+    baseQuantity?: number;
     priceBuy: number;
     priceSell: number;
     discountPercent: number;

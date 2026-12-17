@@ -190,13 +190,18 @@ router.post('/', requireAuth([UserRole.OWNER, UserRole.ADMIN, UserRole.WAREHOUSE
       'stock',
       'minStock',
       'unit',
+      'saleUnit',
+      'saleUnitQuantity',
+      'purchasePackageName',
+      'purchasePackageSaleUnitCount',
+      'purchasePackagePrice',
       'supplierId',
       'responsibleEmployeeId',
       'originalPriceSell',
       'isPromo',
       'promoLabel',
     ];
-    const integerKeys = ['priceBuy', 'priceSell', 'priceWholesale', 'stock', 'minStock', 'originalPriceSell'];
+    const integerKeys = ['priceBuy', 'priceSell', 'priceWholesale', 'stock', 'minStock', 'originalPriceSell', 'saleUnitQuantity', 'purchasePackageSaleUnitCount', 'purchasePackagePrice'];
     const newProduct: any = {};
     for (const key of allowedKeys) {
       if (key in req.body) {
@@ -215,6 +220,13 @@ router.post('/', requireAuth([UserRole.OWNER, UserRole.ADMIN, UserRole.WAREHOUSE
       }
     }
     newProduct.id = req.body.id || `prod-${Math.floor(10000 + Math.random() * 90000)}`;
+    newProduct.saleUnit = String(newProduct.saleUnit || newProduct.unit || 'шт.').trim();
+    newProduct.saleUnitQuantity = Number(newProduct.saleUnitQuantity || 1);
+    if (!Number.isSafeInteger(newProduct.saleUnitQuantity) || newProduct.saleUnitQuantity <= 0) return res.status(400).json({ error: 'Количество базовых единиц в единице продажи должно быть целым числом больше нуля.' });
+    newProduct.purchasePackageName = String(newProduct.purchasePackageName || '').trim() || null;
+    newProduct.purchasePackageSaleUnitCount = newProduct.purchasePackageName ? Number(newProduct.purchasePackageSaleUnitCount || 0) : null;
+    newProduct.purchasePackagePrice = newProduct.purchasePackageName ? (newProduct.purchasePackagePrice ?? null) : null;
+    if (newProduct.purchasePackageName && (!Number.isSafeInteger(newProduct.purchasePackageSaleUnitCount) || newProduct.purchasePackageSaleUnitCount <= 0)) return res.status(400).json({ error: 'Укажите количество единиц продажи во внешней упаковке.' });
 
     // Validate the optional supplier relation before INSERT to return a useful error
     // instead of exposing a PostgreSQL foreign-key failure to the invoice importer.
@@ -260,13 +272,18 @@ router.put('/:id', requireAuth([UserRole.OWNER, UserRole.ADMIN, UserRole.WAREHOU
       'stock',
       'minStock',
       'unit',
+      'saleUnit',
+      'saleUnitQuantity',
+      'purchasePackageName',
+      'purchasePackageSaleUnitCount',
+      'purchasePackagePrice',
       'supplierId',
       'responsibleEmployeeId',
       'originalPriceSell',
       'isPromo',
       'promoLabel',
     ];
-    const integerKeys = ['priceBuy', 'priceSell', 'priceWholesale', 'stock', 'minStock', 'originalPriceSell'];
+    const integerKeys = ['priceBuy', 'priceSell', 'priceWholesale', 'stock', 'minStock', 'originalPriceSell', 'saleUnitQuantity', 'purchasePackageSaleUnitCount', 'purchasePackagePrice'];
     const updateData: any = {};
     for (const key of allowedKeys) {
       if (key in req.body) {
@@ -284,6 +301,10 @@ router.put('/:id', requireAuth([UserRole.OWNER, UserRole.ADMIN, UserRole.WAREHOU
         updateData[key] = val;
       }
     }
+    if (updateData.saleUnitQuantity !== undefined && (!Number.isSafeInteger(updateData.saleUnitQuantity) || updateData.saleUnitQuantity <= 0)) return res.status(400).json({ error: 'Количество базовых единиц в единице продажи должно быть целым числом больше нуля.' });
+    if (updateData.purchasePackageName !== undefined) updateData.purchasePackageName = String(updateData.purchasePackageName || '').trim() || null;
+    if (updateData.purchasePackageName === null) { updateData.purchasePackageSaleUnitCount = null; updateData.purchasePackagePrice = null; }
+    if (updateData.purchasePackageName && updateData.purchasePackageSaleUnitCount !== undefined && (!Number.isSafeInteger(updateData.purchasePackageSaleUnitCount) || updateData.purchasePackageSaleUnitCount <= 0)) return res.status(400).json({ error: 'Укажите количество единиц продажи во внешней упаковке.' });
     await db.update(products).set(updateData).where(eq(products.id, id));
     
     // Add audit log

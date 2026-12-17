@@ -1,4 +1,5 @@
 import { db } from '../db/connection';
+import { createAndSendTelegramBackup } from '../backup';
 import { products, saleTransactions, customers, employees, storefrontStockRequests } from '../db/schema';
 import { eq, desc } from 'drizzle-orm';
 
@@ -188,31 +189,12 @@ export async function handleInternalBotUpdate(token: string, message: any) {
   }
 
   if (cmd === '/backup' || cmd.startsWith('/backup@')) {
-    const repository = process.env.GITHUB_BACKUP_REPOSITORY || 'RVadRA/rvad-full';
-    const dispatchToken = process.env.GITHUB_BACKUP_DISPATCH_TOKEN;
-    if (!dispatchToken) {
-      await sendTelegramMessage(token, chatId, '⚠️ Запуск резервного копирования не настроен. Администратор должен добавить GITHUB_BACKUP_DISPATCH_TOKEN в переменные сервера.');
-      return;
-    }
+    await sendTelegramMessage(token, chatId, '⏳ Создаю резервную копию базы данных. Сейчас отправлю файл сюда в чат.');
     try {
-      const response = await fetch(`https://api.github.com/repos/${repository}/actions/workflows/retailos-backup.yml/dispatches`, {
-        method: 'POST',
-        headers: {
-          'Accept': 'application/vnd.github+json',
-          'Authorization': `Bearer ${dispatchToken}`,
-          'X-GitHub-Api-Version': '2022-11-28',
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ ref: process.env.GITHUB_BACKUP_REF || 'main', inputs: { action: 'backup' } }),
-      });
-      if (!response.ok) {
-        const details = await response.text().catch(() => '');
-        throw new Error(`GitHub Actions вернул HTTP ${response.status}: ${details.slice(0, 300)}`);
-      }
-      await sendTelegramMessage(token, chatId, '⏳ <b>Резервное копирование запущено.</b>\\n\\nКак только полная зашифрованная копия будет создана и проверена, я отправлю файл сюда в Telegram. Обычно это занимает несколько минут.');
+      await createAndSendTelegramBackup(token, Number(chatId));
     } catch (error: any) {
-      console.error('[Telegram Backup] Failed to dispatch backup workflow:', error?.message || error);
-      await sendTelegramMessage(token, chatId, '❌ Не удалось запустить резервное копирование. Проверьте GITHUB_BACKUP_DISPATCH_TOKEN и доступ GitHub Actions.');
+      console.error('[Telegram Backup] Failed:', error?.message || error);
+      await sendTelegramMessage(token, chatId, `❌ Не удалось создать или отправить резервную копию. ${error?.message || 'Проверьте доступность pg_dump и размер файла.'}`);
     }
     return;
   }

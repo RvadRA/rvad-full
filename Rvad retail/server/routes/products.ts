@@ -272,13 +272,18 @@ router.put('/:id', requireAuth([UserRole.OWNER, UserRole.ADMIN, UserRole.WAREHOU
       'stock',
       'minStock',
       'unit',
+      'saleUnit',
+      'saleUnitQuantity',
+      'purchasePackageName',
+      'purchasePackageSaleUnitCount',
+      'purchasePackagePrice',
       'supplierId',
       'responsibleEmployeeId',
       'originalPriceSell',
       'isPromo',
       'promoLabel',
     ];
-    const integerKeys = ['priceBuy', 'priceSell', 'priceWholesale', 'stock', 'minStock', 'originalPriceSell'];
+    const integerKeys = ['priceBuy', 'priceSell', 'priceWholesale', 'stock', 'minStock', 'originalPriceSell', 'saleUnitQuantity', 'purchasePackageSaleUnitCount', 'purchasePackagePrice'];
     const updateData: any = {};
     for (const key of allowedKeys) {
       if (key in req.body) {

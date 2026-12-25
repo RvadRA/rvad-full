@@ -2001,7 +2001,7 @@ export default function POS({ products, customers, sales, isOnline, onAddTransac
               setScannerFeedback(`Штрихкод ${barcode} не найден`);
               setTimeout(() => setScannerFeedback(''), 3000);
             }
-            setIsScanning(false);
+            // Keep the POS camera open so the cashier can scan the next item.
           }}
           placeholderText="Ожидаю штрихкод..."
         />

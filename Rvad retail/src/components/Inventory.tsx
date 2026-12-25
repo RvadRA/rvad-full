@@ -1504,6 +1504,11 @@ COMMIT;`;
                               setEditPriceWholesale(String(p.priceWholesale || Math.round(p.priceBuy * 1.25)));
                               setEditMinStock(String(p.minStock));
                               setEditUnit(p.unit);
+                              setEditSaleUnit(p.saleUnit || p.unit);
+                              setEditSaleUnitQuantity(String(p.saleUnitQuantity || 1));
+                              setEditPackageName(p.purchasePackageName || '');
+                              setEditPackageCount(p.purchasePackageSaleUnitCount == null ? '' : String(p.purchasePackageSaleUnitCount));
+                              setEditPackagePrice(p.purchasePackagePrice == null ? '' : String(p.purchasePackagePrice));
                               setEditSupplierId(p.supplierId || '');
                               setEditResponsibleEmployeeId(p.responsibleEmployeeId || '');
                             }}
@@ -1526,6 +1531,11 @@ COMMIT;`;
                               setEditPriceWholesale(String(p.priceWholesale || Math.round(p.priceBuy * 1.25)));
                               setEditMinStock(String(p.minStock));
                               setEditUnit(p.unit);
+                              setEditSaleUnit(p.saleUnit || p.unit);
+                              setEditSaleUnitQuantity(String(p.saleUnitQuantity || 1));
+                              setEditPackageName(p.purchasePackageName || '');
+                              setEditPackageCount(p.purchasePackageSaleUnitCount == null ? '' : String(p.purchasePackageSaleUnitCount));
+                              setEditPackagePrice(p.purchasePackagePrice == null ? '' : String(p.purchasePackagePrice));
                               setEditSupplierId(p.supplierId || '');
                               setEditResponsibleEmployeeId(p.responsibleEmployeeId || '');
                             }}
@@ -1641,6 +1651,11 @@ COMMIT;`;
                           setEditPriceWholesale(String(p.priceWholesale || Math.round(p.priceBuy * 1.25)));
                           setEditMinStock(String(p.minStock));
                           setEditUnit(p.unit);
+                              setEditSaleUnit(p.saleUnit || p.unit);
+                              setEditSaleUnitQuantity(String(p.saleUnitQuantity || 1));
+                              setEditPackageName(p.purchasePackageName || '');
+                              setEditPackageCount(p.purchasePackageSaleUnitCount == null ? '' : String(p.purchasePackageSaleUnitCount));
+                              setEditPackagePrice(p.purchasePackagePrice == null ? '' : String(p.purchasePackagePrice));
                           setEditSupplierId(p.supplierId || '');
                           setEditResponsibleEmployeeId(p.responsibleEmployeeId || '');
                         }}
@@ -1663,6 +1678,11 @@ COMMIT;`;
                           setEditPriceWholesale(String(p.priceWholesale || Math.round(p.priceBuy * 1.25)));
                           setEditMinStock(String(p.minStock));
                           setEditUnit(p.unit);
+                              setEditSaleUnit(p.saleUnit || p.unit);
+                              setEditSaleUnitQuantity(String(p.saleUnitQuantity || 1));
+                              setEditPackageName(p.purchasePackageName || '');
+                              setEditPackageCount(p.purchasePackageSaleUnitCount == null ? '' : String(p.purchasePackageSaleUnitCount));
+                              setEditPackagePrice(p.purchasePackagePrice == null ? '' : String(p.purchasePackagePrice));
                           setEditSupplierId(p.supplierId || '');
                           setEditResponsibleEmployeeId(p.responsibleEmployeeId || '');
                         }}

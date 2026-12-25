@@ -376,7 +376,7 @@ export const api = {
   },
 
   ai: {
-    async createGeminiLiveToken(excludeModels: string[] = []): Promise<{ token: string; model: string }> {
+    async createGeminiLiveToken(excludeModels: string[] = []): Promise<{ requestId?: string; token: string; model: string; diagnostics?: Array<{ stage?: string; model?: string }> }> {
       const controller = new AbortController();
       const timeout = window.setTimeout(() => controller.abort(), 15000);
       let response: Response;

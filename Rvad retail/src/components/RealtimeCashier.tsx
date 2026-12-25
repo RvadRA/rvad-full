@@ -32,6 +32,9 @@ export default function RealtimeCashier({ open, cashierName, onClose, onCommand 
   const mountedRef = useRef(true);
   const startedGreetingRef = useRef(false);
   const commandInFlightRef = useRef(false);
+  const onCommandRef = useRef(onCommand);
+
+  useEffect(() => { onCommandRef.current = onCommand; }, [onCommand]);
 
   const cleanup = () => {
     const channel = channelRef.current;
@@ -121,7 +124,7 @@ export default function RealtimeCashier({ open, cashierName, onClose, onCommand 
           const transcript = typeof args.transcript === 'string' ? args.transcript.trim() : '';
           if (!transcript) throw new Error('Не удалось распознать команду.');
           setLastTranscript(transcript.slice(0, 300));
-          output = await onCommand(transcript);
+          output = await onCommandRef.current(transcript);
         } catch (commandError: any) {
           output = commandError?.message || 'Не удалось выполнить команду. Повторите, пожалуйста.';
         } finally {

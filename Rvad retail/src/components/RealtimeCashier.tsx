@@ -18,7 +18,7 @@ const phaseLabels: Record<VoicePhase, string> = {
   speaking: 'Говорю',
   error: 'Не удалось подключиться',
 };
-const MODEL = 'gemini-3.8-live';
+const SUPPORTED_LIVE_MODELS = new Set(['gemini-live-1', 'gemini-4-live']);
 const INPUT_RATE = 16000;
 const OUTPUT_RATE = 24000;
 const CONNECTION_TIMEOUT_MS = 15000;
@@ -244,21 +244,21 @@ export default function RealtimeCashier({ open, cashierName, onClose, onCommand 
         Promise.resolve(new AudioContext()),
         Promise.resolve(new AudioContext({ sampleRate: OUTPUT_RATE }))
       ]);
-      if (credentials.model !== MODEL) throw new Error('Сервер вернул неподдерживаемую модель Gemini Live.');
+      if (!SUPPORTED_LIVE_MODELS.has(credentials.model)) throw new Error('Сервер вернул неподдерживаемую модель Gemini Live.');
       inputContextRef.current = inputContext;
       outputContextRef.current = outputContext;
       await Promise.all([inputContext.resume(), outputContext.resume()]);
 
       const token = encodeURIComponent(credentials.token);
-      // Ephemeral tokens use the v1alpha constrained WebSocket endpoint.
-      const url = `wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1alpha.GenerativeService.BidiGenerateContentConstrained?access_token=${token}`;
+      // Gemini Live BidiGenerateContent ephemeral tokens use the v1beta constrained WebSocket endpoint.
+      const url = `wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContentConstrained?access_token=${token}`;
       const socket = new WebSocket(url);
       socketRef.current = socket;
       socket.onopen = () => {
         if (socketRef.current !== socket) return;
         socket.send(JSON.stringify({
           setup: {
-            model: `models/${MODEL}`,
+            model: `models/${credentials.model}`,
             generationConfig: { responseModalities: ['AUDIO'], speechConfig: { languageCode: 'ru-RU' } },
             inputAudioTranscription: {},
             outputAudioTranscription: {},

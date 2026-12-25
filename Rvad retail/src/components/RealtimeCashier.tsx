@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { AudioLines, Bot, LoaderCircle, Mic, PhoneOff, Volume2, WifiOff } from 'lucide-react';
+import { createPortal } from 'react-dom';
+import { AudioLines, Bot, LoaderCircle, Mic, Minimize2, PhoneOff, WifiOff } from 'lucide-react';
 import { api } from '../utils/api';
 
 type VoicePhase = 'idle' | 'connecting' | 'listening' | 'thinking' | 'speaking' | 'error';
@@ -20,6 +21,7 @@ const phaseLabels: Record<VoicePhase, string> = {
 const MODEL = 'gemini-3.8-live';
 const INPUT_RATE = 16000;
 const OUTPUT_RATE = 24000;
+const CONNECTION_TIMEOUT_MS = 15000;
 
 function bytesToBase64(bytes: Uint8Array): string {
   let binary = '';
@@ -60,6 +62,7 @@ export default function RealtimeCashier({ open, cashierName, onClose, onCommand 
   const [error, setError] = useState('');
   const [lastTranscript, setLastTranscript] = useState('');
   const [assistantText, setAssistantText] = useState('');
+  const [minimized, setMinimized] = useState(false);
   const socketRef = useRef<WebSocket | null>(null);
   const microphoneRef = useRef<MediaStream | null>(null);
   const inputContextRef = useRef<AudioContext | null>(null);
@@ -71,11 +74,21 @@ export default function RealtimeCashier({ open, cashierName, onClose, onCommand 
   const onCommandRef = useRef(onCommand);
   const greetingSentRef = useRef(false);
   const commandInFlightRef = useRef(false);
+  const sessionReadyRef = useRef(false);
   const mountedRef = useRef(true);
+  const setupTimeoutRef = useRef<number | null>(null);
 
   useEffect(() => { onCommandRef.current = onCommand; }, [onCommand]);
 
+  const clearSetupTimeout = () => {
+    if (setupTimeoutRef.current !== null) {
+      window.clearTimeout(setupTimeoutRef.current);
+      setupTimeoutRef.current = null;
+    }
+  };
+
   const cleanup = () => {
+    clearSetupTimeout();
     const socket = socketRef.current;
     socketRef.current = null;
     if (socket && socket.readyState < WebSocket.CLOSING) socket.close(1000, 'Cashier ended session');
@@ -94,6 +107,7 @@ export default function RealtimeCashier({ open, cashierName, onClose, onCommand 
     nextPlaybackTimeRef.current = 0;
     greetingSentRef.current = false;
     commandInFlightRef.current = false;
+    sessionReadyRef.current = false;
   };
 
   useEffect(() => {
@@ -101,12 +115,14 @@ export default function RealtimeCashier({ open, cashierName, onClose, onCommand 
     return () => { mountedRef.current = false; cleanup(); };
   }, []);
   useEffect(() => {
-    if (!open) {
+    if (open) setMinimized(false);
+    else {
       cleanup();
       setPhase('idle');
       setError('');
       setLastTranscript('');
       setAssistantText('');
+      setMinimized(false);
     }
   }, [open]);
 
@@ -133,8 +149,17 @@ export default function RealtimeCashier({ open, cashierName, onClose, onCommand 
     setPhase('speaking');
   };
 
+  const failConnection = (message: string) => {
+    cleanup();
+    if (!mountedRef.current) return;
+    setError(message);
+    setPhase('error');
+  };
+
   const handleMessage = async (message: any) => {
     if (message.setupComplete) {
+      clearSetupTimeout();
+      sessionReadyRef.current = true;
       if (!greetingSentRef.current) {
         greetingSentRef.current = true;
         setPhase('speaking');
@@ -187,32 +212,21 @@ export default function RealtimeCashier({ open, cashierName, onClose, onCommand 
         } finally {
           commandInFlightRef.current = false;
         }
-        send({
-          toolResponse: {
-            functionResponses: [{
-              name: call.name,
-              id: call.id,
-              response: { result }
-            }]
-          }
-        });
+        send({ toolResponse: { functionResponses: [{ name: call.name, id: call.id, response: { result } }] } });
       }
     }
 
     if (message.goAway) {
-      setError('Gemini завершает текущую сессию. Запустите разговор снова.');
-      setPhase('error');
-      cleanup();
+      failConnection('Gemini завершает текущую сессию. Запустите разговор снова.');
     }
     if (message.error) {
-      setError(message.error.message || 'Ошибка Gemini Live API.');
-      setPhase('error');
-      cleanup();
+      failConnection(message.error.message || 'Ошибка Gemini Live API.');
     }
   };
 
   const startConversation = async () => {
     if (phase === 'connecting' || socketRef.current) return;
+    cleanup();
     setError('');
     setAssistantText('');
     setLastTranscript('');
@@ -236,10 +250,12 @@ export default function RealtimeCashier({ open, cashierName, onClose, onCommand 
       await Promise.all([inputContext.resume(), outputContext.resume()]);
 
       const token = encodeURIComponent(credentials.token);
-      const url = `wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContentConstrained?access_token=${token}`;
+      // Ephemeral tokens use the v1alpha constrained WebSocket endpoint.
+      const url = `wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1alpha.GenerativeService.BidiGenerateContentConstrained?access_token=${token}`;
       const socket = new WebSocket(url);
       socketRef.current = socket;
       socket.onopen = () => {
+        if (socketRef.current !== socket) return;
         socket.send(JSON.stringify({
           setup: {
             model: `models/${MODEL}`,
@@ -270,27 +286,27 @@ export default function RealtimeCashier({ open, cashierName, onClose, onCommand 
             }]
           }
         }));
+        clearSetupTimeout();
+        setupTimeoutRef.current = window.setTimeout(() => {
+          failConnection('Gemini принял WebSocket, но не подтвердил настройку за 15 секунд. Проверьте модель и доступ Live API для GEMINI_API_KEY.');
+        }, CONNECTION_TIMEOUT_MS);
       };
       socket.onmessage = (event) => {
         try {
           const data = typeof event.data === 'string' ? event.data : '';
           if (data) void handleMessage(JSON.parse(data));
         } catch {
-          setError('Получено некорректное сообщение от Gemini Live.');
-          setPhase('error');
+          failConnection('Получено некорректное сообщение от Gemini Live.');
         }
       };
       socket.onerror = () => {
-        if (mountedRef.current) {
-          setError('Не удалось установить соединение с Gemini Live. Проверьте сеть и доступ API.');
-          setPhase('error');
-        }
+        if (mountedRef.current) failConnection('Не удалось установить соединение с Gemini Live. Проверьте доступность API и сеть.');
       };
       socket.onclose = (event) => {
-        if (socketRef.current === socket) socketRef.current = null;
-        if (mountedRef.current && event.code !== 1000) {
-          setError('Соединение с Gemini Live закрыто. Запустите разговор снова.');
-          setPhase('error');
+        if (socketRef.current !== socket) return;
+        socketRef.current = null;
+        if (mountedRef.current) {
+          failConnection(event.reason || `Соединение с Gemini Live закрыто (код ${event.code}). Проверьте настройки API.`);
         }
       };
 
@@ -302,11 +318,10 @@ export default function RealtimeCashier({ open, cashierName, onClose, onCommand 
       processorRef.current = processor;
       mutedGainRef.current = mutedGain;
       processor.onaudioprocess = (event) => {
-        if (socket.readyState !== WebSocket.OPEN) return;
+        if (socket.readyState !== WebSocket.OPEN || !sessionReadyRef.current) return;
         const pcm = resampleTo16k(event.inputBuffer.getChannelData(0), inputContext.sampleRate);
         if (!pcm.length) return;
-        const bytes = new Uint8Array(pcm.buffer);
-        send({ realtimeInput: { mediaChunks: [{ mimeType: 'audio/pcm;rate=16000', data: bytesToBase64(bytes) }] } });
+        send({ realtimeInput: { mediaChunks: [{ mimeType: 'audio/pcm;rate=16000', data: bytesToBase64(new Uint8Array(pcm.buffer)) }] } });
       };
       microphoneSource.connect(processor);
       processor.connect(mutedGain);
@@ -332,38 +347,54 @@ export default function RealtimeCashier({ open, cashierName, onClose, onCommand 
 
   if (!open) return null;
   const active = phase === 'listening' || phase === 'thinking' || phase === 'speaking';
-  return (
-    <div className="fixed inset-0 z-[160] flex items-center justify-center bg-black/80 p-4 backdrop-blur-md" role="dialog" aria-modal="true" aria-label="Голосовой AI-кассир">
-      <div className="relative flex w-full max-w-md flex-col items-center overflow-hidden rounded-[2rem] border border-cyan-500/20 bg-[#10141d] px-6 py-8 text-center text-slate-100 shadow-2xl">
-        <div className="mb-2 flex items-center gap-2 text-xs font-bold uppercase tracking-[0.2em] text-cyan-300"><Bot className="h-4 w-4" /> RetailOS Gemini Cashier</div>
-        <p className="mb-8 text-xs text-slate-500">Кассир: {cashierName}</p>
-        <div className={`relative mb-7 flex h-44 w-44 items-center justify-center rounded-full transition-all duration-500 ${active ? 'bg-cyan-500/10' : 'bg-slate-800/60'}`}>
+  const statusColor = phase === 'error' ? 'bg-rose-400' : active ? 'bg-emerald-400 animate-pulse' : 'bg-slate-500';
+
+  if (minimized) {
+    return createPortal(
+      <div className="fixed bottom-4 right-4 z-[200] flex items-center gap-2 rounded-full border border-cyan-400/40 bg-[#10141d] p-2 text-white shadow-2xl shadow-cyan-950/50">
+        <button type="button" onClick={() => setMinimized(false)} className="flex items-center gap-2 rounded-full pr-2 text-left" aria-label="Развернуть AI-кассира">
+          <span className="relative flex h-12 w-12 items-center justify-center rounded-full bg-gradient-to-br from-cyan-400 to-blue-700 shadow-lg">
+            {phase === 'connecting' || phase === 'thinking' ? <LoaderCircle className="h-6 w-6 animate-spin" /> : phase === 'speaking' ? <AudioLines className="h-6 w-6 animate-pulse" /> : phase === 'error' ? <WifiOff className="h-5 w-5" /> : <Mic className="h-6 w-6 animate-pulse" />}
+            {active && <span className="absolute inset-0 rounded-full border-2 border-cyan-200/70 animate-ping" />}
+          </span>
+          <span className="max-w-[145px]">
+            <span className="block text-xs font-bold">AI-кассир</span>
+            <span className="block text-[10px] text-slate-300">{phaseLabels[phase]}</span>
+          </span>
+        </button>
+        <button type="button" onClick={stopConversation} className="rounded-full bg-rose-600 p-2.5" aria-label="Завершить разговор" title="Завершить разговор"><PhoneOff className="h-4 w-4" /></button>
+      </div>,
+      document.body
+    );
+  }
+
+  return createPortal(
+    <div className="pointer-events-none fixed inset-x-0 bottom-3 z-[200] flex justify-end px-3 sm:bottom-4 sm:right-4 sm:left-auto sm:px-0" role="dialog" aria-modal="false" aria-label="Голосовой AI-кассир">
+      <div className="pointer-events-auto relative flex max-h-[82vh] w-full max-w-md flex-col items-center overflow-y-auto rounded-[2rem] border border-cyan-500/30 bg-[#10141df5] px-5 py-5 text-center text-slate-100 shadow-2xl shadow-black/50 backdrop-blur-xl">
+        <div className="mb-1 flex w-full items-center justify-between">
+          <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-[0.16em] text-cyan-300"><Bot className="h-4 w-4" /> RetailOS Gemini Cashier</div>
+          <button type="button" onClick={() => setMinimized(true)} className="rounded-full border border-slate-700 p-2 text-slate-300 hover:bg-slate-800" aria-label="Свернуть AI-кассира"><Minimize2 className="h-4 w-4" /></button>
+        </div>
+        <p className="mb-4 text-xs text-slate-500">Кассир: {cashierName}</p>
+        <div className={`relative mb-4 flex h-36 w-36 shrink-0 items-center justify-center rounded-full transition-all duration-500 ${active ? 'bg-cyan-500/10' : 'bg-slate-800/60'}`}>
           {active && <span className="absolute inset-0 animate-ping rounded-full border border-cyan-400/30" />}
-          <div className={`absolute h-36 w-36 rounded-full blur-2xl ${phase === 'speaking' ? 'bg-violet-500/30' : 'bg-cyan-500/30'}`} />
-          <div className={`relative flex h-28 w-28 items-center justify-center rounded-full border bg-gradient-to-br from-cyan-500 to-blue-700 shadow-[0_0_45px_rgba(34,211,238,0.18)] ${active ? 'border-cyan-300/50' : 'border-slate-600'}`}>
-            {phase === 'connecting' || phase === 'thinking'
-              ? <LoaderCircle className="h-12 w-12 animate-spin text-white" />
-              : phase === 'speaking'
-                ? <AudioLines className="h-12 w-12 animate-pulse text-white" />
-                : phase === 'listening'
-                  ? <Mic className="h-12 w-12 animate-pulse text-white" />
-                  : phase === 'error'
-                    ? <WifiOff className="h-10 w-10 text-rose-300" />
-                    : <Bot className="h-12 w-12 text-white" />}
+          <div className={`absolute h-32 w-32 rounded-full blur-2xl ${phase === 'speaking' ? 'bg-violet-500/30' : 'bg-cyan-500/30'}`} />
+          <div className="relative flex h-28 w-28 items-center justify-center rounded-full border border-cyan-300/50 bg-gradient-to-br from-cyan-500 to-blue-700 shadow-[0_0_45px_rgba(34,211,238,0.18)]">
+            {phase === 'connecting' || phase === 'thinking' ? <LoaderCircle className="h-12 w-12 animate-spin text-white" /> : phase === 'speaking' ? <AudioLines className="h-12 w-12 animate-pulse text-white" /> : phase === 'listening' ? <Mic className="h-12 w-12 animate-pulse text-white" /> : phase === 'error' ? <WifiOff className="h-10 w-10 text-rose-300" /> : <Bot className="h-12 w-12 text-white" />}
           </div>
         </div>
-        <div className="mb-2 flex items-center gap-2 text-sm font-semibold"><span className={`h-2 w-2 rounded-full ${phase === 'error' ? 'bg-rose-400' : active ? 'bg-emerald-400 animate-pulse' : 'bg-slate-500'}`} />{phaseLabels[phase]}</div>
-        <p className="mb-5 min-h-5 text-xs text-slate-400" aria-live="polite">{error || (phase === 'idle' ? 'Нажмите кнопку, чтобы начать разговор.' : 'Говорите естественно — Gemini остаётся на связи.')}</p>
+        <div className="mb-2 flex items-center gap-2 text-sm font-semibold"><span className={`h-2 w-2 rounded-full ${statusColor}`} />{phaseLabels[phase]}</div>
+        <p className="mb-4 min-h-5 text-xs text-slate-400" aria-live="polite">{error || (phase === 'idle' ? 'Нажмите кнопку, чтобы начать разговор.' : 'Говорите естественно — Gemini остаётся на связи.')}</p>
         {lastTranscript && <div className="mb-3 w-full rounded-xl border border-slate-700/70 bg-slate-900/70 p-3 text-left"><div className="mb-1 text-[10px] font-bold uppercase tracking-wider text-slate-500">Вы сказали</div><p className="text-xs text-slate-200">{lastTranscript}</p></div>}
-        {assistantText && <div className="mb-5 w-full rounded-xl border border-cyan-500/20 bg-cyan-950/20 p-3 text-left"><div className="mb-1 text-[10px] font-bold uppercase tracking-wider text-cyan-400">Gemini</div><p className="text-xs text-slate-200">{assistantText}</p></div>}
+        {assistantText && <div className="mb-4 w-full rounded-xl border border-cyan-500/20 bg-cyan-950/20 p-3 text-left"><div className="mb-1 text-[10px] font-bold uppercase tracking-wider text-cyan-400">Gemini</div><p className="text-xs text-slate-200">{assistantText}</p></div>}
         <div className="flex w-full gap-3">
           {phase === 'idle' || phase === 'error'
             ? <button type="button" onClick={() => void startConversation()} className="flex flex-1 items-center justify-center gap-2 rounded-2xl bg-cyan-600 px-5 py-3.5 text-sm font-bold text-white shadow-lg transition hover:bg-cyan-500"><Mic className="h-4 w-4" />{phase === 'error' ? 'Повторить подключение' : 'Начать разговор'}</button>
             : <button type="button" onClick={stopConversation} className="flex flex-1 items-center justify-center gap-2 rounded-2xl bg-rose-600 px-5 py-3.5 text-sm font-bold text-white transition hover:bg-rose-500"><PhoneOff className="h-4 w-4" />Завершить разговор</button>}
-          {(phase === 'idle' || phase === 'error') && <button type="button" onClick={() => { cleanup(); onClose(); }} className="rounded-2xl border border-slate-700 px-4 py-3 text-sm font-semibold text-slate-300 hover:bg-slate-800">Закрыть</button>}
         </div>
-        <p className="mt-5 text-[10px] leading-relaxed text-slate-600">Голосовой поток использует Gemini Live API и требует интернет-соединения.</p>
+        <p className="mt-4 text-[10px] leading-relaxed text-slate-600">Голосовой поток использует Gemini Live API и требует интернет-соединения. Сверните окно, чтобы продолжить работу с кассой.</p>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }

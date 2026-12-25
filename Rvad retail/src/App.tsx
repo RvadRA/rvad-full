@@ -177,8 +177,15 @@ function AppContent() {
         return;
       }
       inFlight = true;
+      const controller = new AbortController();
+      const timeout = window.setTimeout(() => controller.abort(), 8000);
       try {
-        const response = await fetch('/api/health', { method: 'GET', cache: 'no-store', headers: { 'Accept': 'application/json' } });
+        const response = await fetch('/api/health', {
+          method: 'GET',
+          cache: 'no-store',
+          headers: { 'Accept': 'application/json' },
+          signal: controller.signal,
+        });
         const health = await response.json().catch(() => null);
         const reachable = response.ok && health?.ok === true && health?.database === 'ok';
         if (!disposed) {
@@ -186,11 +193,13 @@ function AppContent() {
           setServerStatus(reachable ? 'online' : 'offline');
         }
       } catch {
+        // A slow/unresponsive API is treated as offline; local IndexedDB work remains available.
         if (!disposed) {
           setIsOnline(false);
           setServerStatus('offline');
         }
       } finally {
+        window.clearTimeout(timeout);
         inFlight = false;
       }
     };

@@ -89,11 +89,18 @@ export default function BarcodeScanner({ onScanSuccess, onClose, placeholderText
   const isTransitioningRef = useRef(false);
   const isMountedRef = useRef(true);
   const videoMirrorRef = useRef<HTMLVideoElement | null>(null);
+  // A camera can decode the same visible barcode on many consecutive frames.
+  // Suppress repeats until the barcode has been absent briefly.
+  const lastDetectedBarcodeRef = useRef<string | null>(null);
+  const noMatchResetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const scannerId = 'barcode-scanner-video-container';
 
   useEffect(() => {
     isMountedRef.current = true;
-    return () => { isMountedRef.current = false; };
+    return () => {
+      isMountedRef.current = false;
+      if (noMatchResetTimerRef.current) clearTimeout(noMatchResetTimerRef.current);
+    };
   }, []);
 
   /**
@@ -231,7 +238,12 @@ export default function BarcodeScanner({ onScanSuccess, onClose, placeholderText
         cameraId ? cameraId : { facingMode: front ? 'user' : 'environment' },
         config,
         (decodedText) => {
-          // SUCCESS — flash UI, beep, vibrate, then call parent
+          // html5-qrcode may report the same visible barcode on every frame.
+          // Process it once, then re-arm after it has left the camera view.
+          if (lastDetectedBarcodeRef.current === decodedText) return;
+          lastDetectedBarcodeRef.current = decodedText;
+          if (noMatchResetTimerRef.current) clearTimeout(noMatchResetTimerRef.current);
+
           setScanFlash(true);
           setTimeout(() => setScanFlash(false), 400);
           setLastScanned(decodedText);
@@ -239,7 +251,14 @@ export default function BarcodeScanner({ onScanSuccess, onClose, placeholderText
           vibrate([60, 30, 60]);
           onScanSuccess(decodedText);
         },
-        () => { /* per-frame no-match — silently ignored */ }
+        () => {
+          // Re-arm scanning after the previous barcode is no longer visible.
+          if (noMatchResetTimerRef.current) clearTimeout(noMatchResetTimerRef.current);
+          noMatchResetTimerRef.current = setTimeout(() => {
+            lastDetectedBarcodeRef.current = null;
+            noMatchResetTimerRef.current = null;
+          }, 700);
+        }
       );
 
       // NOW apply mirror CSS to the inserted video element

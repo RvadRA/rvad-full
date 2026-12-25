@@ -98,6 +98,7 @@ export default function Inventory({
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('');
   const [showOnlyLowStock, setShowOnlyLowStock] = useState(false);
+  const [showAllLowStock, setShowAllLowStock] = useState(false);
 
   // Category modal states
   const [showCategoryModal, setShowCategoryModal] = useState(false);
@@ -1281,8 +1282,7 @@ COMMIT;`;
 
       {lowStockItems.length > 0 && (
         <div 
-          onClick={() => setShowOnlyLowStock(!showOnlyLowStock)}
-          className={`border rounded-2xl p-4 shadow-lg cursor-pointer transition-all ${
+          className={`border rounded-2xl p-4 shadow-lg transition-all ${
             showOnlyLowStock 
               ? 'bg-amber-500/20 border-amber-500/60 ring-2 ring-amber-500/50' 
               : 'bg-amber-500/10 border-amber-500/30 hover:border-amber-500/50'
@@ -1290,10 +1290,20 @@ COMMIT;`;
         >
           <div className="flex items-center gap-2 text-amber-400 mb-3">
             <AlertTriangle className="w-5 h-5" />
-            <h3 className="font-bold text-sm">Внимание: Критически низкие остатки {showOnlyLowStock ? '(Фильтр включен)' : '(Нажмите для фильтрации)'}</h3>
+            <h3 className="font-bold text-sm flex-1">Внимание: Критически низкие остатки ({lowStockItems.length})</h3>
+            <button
+              type="button"
+              onClick={() => setShowOnlyLowStock(value => !value)}
+              className={`text-[10px] font-bold px-3 py-1.5 rounded-lg border transition ${showOnlyLowStock
+                ? 'bg-amber-500/20 border-amber-400/50 text-amber-200'
+                : 'bg-slate-900/50 border-amber-500/20 text-amber-300 hover:bg-amber-500/10'
+              }`}
+            >
+              {showOnlyLowStock ? 'Снять фильтр' : 'Фильтровать'}
+            </button>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3">
-            {lowStockItems.map(item => (
+            {lowStockItems.slice(0, showAllLowStock ? lowStockItems.length : 5).map(item => (
               <div key={`low-${item.id}`} className="bg-[#1C1E26]/80 p-3 rounded-xl border border-amber-500/20 flex flex-col gap-1 hover:border-amber-500/50 transition">
                 <span className="font-semibold text-white text-xs truncate" title={item.name}>{item.name}</span>
                 <div className="flex justify-between items-center text-[10px] font-mono">
@@ -1306,6 +1316,15 @@ COMMIT;`;
               </div>
             ))}
           </div>
+          {lowStockItems.length > 5 && (
+            <button
+              type="button"
+              onClick={() => setShowAllLowStock(value => !value)}
+              className="mt-3 w-full rounded-xl border border-amber-500/25 bg-amber-500/5 hover:bg-amber-500/10 px-3 py-2 text-xs font-bold text-amber-300 transition"
+            >
+              {showAllLowStock ? 'Свернуть' : `Показать все (${lowStockItems.length})`}
+            </button>
+          )}
         </div>
       )}
 

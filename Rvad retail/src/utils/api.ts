@@ -376,13 +376,10 @@ export const api = {
   },
 
   ai: {
-    async createRealtimeCashierSession(sdpOffer: string): Promise<string> {
-      const headers = new Headers({ 'Content-Type': 'application/sdp' });
-      if (jwtToken) headers.set('Authorization', `Bearer ${jwtToken}`);
-      const response = await fetch('/api/ai/cashier/realtime', {
+    async createGeminiLiveToken(): Promise<{ token: string; model: string }> {
+      const response = await fetch('/api/ai/cashier/live-token', {
         method: 'POST',
-        headers,
-        body: sdpOffer,
+        headers: jwtToken ? { Authorization: `Bearer ${jwtToken}` } : {},
         cache: 'no-store',
       });
       if (response.status === 401) {
@@ -391,9 +388,9 @@ export const api = {
       }
       if (!response.ok) {
         const data = await response.json().catch(() => ({}));
-        throw new ApiError(data?.error || 'Не удалось подключить AI-кассира.', response.status);
+        throw new ApiError(data?.error || 'Не удалось подключить Gemini Live.', response.status);
       }
-      return response.text();
+      return response.json();
     },
     interpretCashierCommand(input: {
       transcript: string;

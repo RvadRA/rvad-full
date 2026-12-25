@@ -250,7 +250,7 @@ function AppContent() {
 
   const queryClient = useQueryClient();
   const [jwtToken, setJwtToken] = useState<string | null>(() => apiTokenManager.getToken());
-  const [authRequired, setAuthRequired] = useState(false);
+  const [authRequired, setAuthRequired] = useState<boolean>(() => !!currentUserId && !apiTokenManager.getToken());
   const [reauthPin, setReauthPin] = useState('');
   const [reauthError, setReauthError] = useState('');
   const [reauthBusy, setReauthBusy] = useState(false);
@@ -538,6 +538,11 @@ function AppContent() {
           })
         });
 
+        if (response.status === 401) {
+          apiTokenManager.setToken(null);
+          window.dispatchEvent(new Event('api-unauthorized'));
+          return;
+        }
         const data = await response.json();
         if (data.ok) {
           // Invalidate CRM/debt data if bot updated them on backend

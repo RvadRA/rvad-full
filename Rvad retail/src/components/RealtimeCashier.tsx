@@ -74,6 +74,7 @@ export default function RealtimeCashier({ open, cashierName, onClose, onCommand 
   const onCommandRef = useRef(onCommand);
   const greetingSentRef = useRef(false);
   const commandInFlightRef = useRef(false);
+  const sessionReadyRef = useRef(false);
   const mountedRef = useRef(true);
   const setupTimeoutRef = useRef<number | null>(null);
 
@@ -106,6 +107,7 @@ export default function RealtimeCashier({ open, cashierName, onClose, onCommand 
     nextPlaybackTimeRef.current = 0;
     greetingSentRef.current = false;
     commandInFlightRef.current = false;
+    sessionReadyRef.current = false;
   };
 
   useEffect(() => {
@@ -157,6 +159,7 @@ export default function RealtimeCashier({ open, cashierName, onClose, onCommand 
   const handleMessage = async (message: any) => {
     if (message.setupComplete) {
       clearSetupTimeout();
+      sessionReadyRef.current = true;
       if (!greetingSentRef.current) {
         greetingSentRef.current = true;
         setPhase('speaking');
@@ -315,7 +318,7 @@ export default function RealtimeCashier({ open, cashierName, onClose, onCommand 
       processorRef.current = processor;
       mutedGainRef.current = mutedGain;
       processor.onaudioprocess = (event) => {
-        if (socket.readyState !== WebSocket.OPEN) return;
+        if (socket.readyState !== WebSocket.OPEN || !sessionReadyRef.current) return;
         const pcm = resampleTo16k(event.inputBuffer.getChannelData(0), inputContext.sampleRate);
         if (!pcm.length) return;
         send({ realtimeInput: { mediaChunks: [{ mimeType: 'audio/pcm;rate=16000', data: bytesToBase64(new Uint8Array(pcm.buffer)) }] } });

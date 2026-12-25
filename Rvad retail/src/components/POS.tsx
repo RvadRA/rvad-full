@@ -5,7 +5,7 @@
 
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { Product, CartItem, Customer, SaleTransaction } from '../types';
-import { Search, Camera, Plus, Minus, Trash2, CreditCard, Banknote, UserCheck, AlertCircle, Sparkles, Printer, ClipboardList, Info, FileDown, Calendar, Clock, Receipt, Check, Package, Volume2, VolumeX, Megaphone, ChevronLeft, ChevronRight } from 'lucide-react';
+import { Search, Camera, Mic, MicOff, Plus, Minus, Trash2, CreditCard, Banknote, UserCheck, AlertCircle, Sparkles, Printer, ClipboardList, Info, FileDown, Calendar, Clock, Receipt, Check, Package, Volume2, VolumeX, Megaphone, ChevronLeft, ChevronRight } from 'lucide-react';
 import BarcodeScanner from './BarcodeScanner';
 import html2canvas from 'html2canvas';
 import jsPDF from 'jspdf';
@@ -44,6 +44,9 @@ export default function POS({ products, customers, sales, isOnline, onAddTransac
 
   // Barcode Camera Scan Simulation Mode
   const [isScanning, setIsScanning] = useState(false);
+  const [isAiListening, setIsAiListening] = useState(false);
+  const [aiCashierStatus, setAiCashierStatus] = useState('');
+  const speechRecognitionRef = useRef<any>(null);
   const [scannerFeedback, setScannerFeedback] = useState<string>('');
 
   const [toastData, setToastData] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
@@ -843,6 +846,122 @@ export default function POS({ products, customers, sales, isOnline, onAddTransac
     return { success: false, message: `${matched.name}: нет доступного остатка` };
   };
 
+  // Online Russian AI Cashier: speech recognition -> server-side intent parsing -> validated POS action.
+  const processAiCashierTranscript = async (transcript: string) => {
+    const phrase = transcript.trim();
+    if (!phrase) return;
+    setAiCashierStatus('Понимаю команду…');
+    try {
+      const result = await api.ai.interpretCashierCommand({
+        transcript: phrase,
+        products: products.map(({ id, name, barcode, sku, unit, saleUnit, stock, priceSell, priceWholesale }) =>
+          ({ id, name, barcode, sku, unit, saleUnit, stock, priceSell, priceWholesale })),
+        customers: customers.map(({ id, name, phone }) => ({ id, name, phone })),
+      });
+
+      if (result.intent === 'add_products' && result.items.length) {
+        const requested = result.items.map(item => ({
+          product: products.find(p => p.id === item.productId),
+          quantity: item.quantity,
+        }));
+        const invalid = requested.find(item => !item.product || item.quantity < 1);
+        if (invalid) {
+          setAiCashierStatus('Не удалось проверить товар. Повторите команду.');
+          soundEngine.speak('Не удалось проверить товар. Повторите команду.');
+          return;
+        }
+        let rejected = false;
+        setCart(prev => {
+          const next = [...prev];
+          for (const item of requested) {
+            const product = item.product!;
+            const existingIndex = next.findIndex(row => row.product.id === product.id);
+            const currentQuantity = existingIndex >= 0 ? next[existingIndex].quantity : 0;
+            if (currentQuantity + item.quantity > availableSaleUnits(product)) {
+              rejected = true;
+              continue;
+            }
+            if (existingIndex >= 0) {
+              next[existingIndex] = { ...next[existingIndex], quantity: currentQuantity + item.quantity };
+            } else {
+              next.push({ product, quantity: item.quantity, discountPercent: 0, customPrice: undefined });
+            }
+          }
+          return next;
+        });
+        const spoken = rejected ? 'Часть товаров не добавлена: проверьте остатки.' : result.message;
+        setAiCashierStatus(spoken);
+        soundEngine.speak(spoken);
+        return;
+      }
+
+      if (result.intent === 'select_customer' && result.customerId) {
+        const customer = customers.find(item => item.id === result.customerId);
+        if (!customer) throw new Error('Покупатель больше не найден.');
+        setSelectedCustomerId(customer.id);
+        setClientSearch(customer.name);
+        setShowClientDropdown(false);
+      } else if (result.intent === 'set_payment_method' && result.paymentMethod) {
+        setPaymentMethod(result.paymentMethod);
+      } else if (result.intent === 'clear_cart') {
+        if (window.confirm('Очистить текущую корзину?')) setCart([]);
+      } else if (result.intent === 'clarify' || result.intent === 'not_found') {
+        // No POS state is changed when the model is uncertain or cannot find a match.
+      }
+      setAiCashierStatus(result.message);
+      soundEngine.speak(result.message);
+    } catch (error: any) {
+      const message = error?.message || 'AI Cashier сейчас недоступен. Попробуйте ещё раз.';
+      setAiCashierStatus(message);
+      soundEngine.speak(message);
+    }
+  };
+
+  const startAiCashierListening = () => {
+    const SpeechRecognitionCtor = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+    if (!SpeechRecognitionCtor) {
+      const message = 'Голосовой ввод не поддерживается этим браузером. Используйте Chrome или Edge.';
+      setAiCashierStatus(message);
+      showToast(message, 'error');
+      return;
+    }
+    if (speechRecognitionRef.current) {
+      speechRecognitionRef.current.stop();
+      speechRecognitionRef.current = null;
+    }
+    const recognition = new SpeechRecognitionCtor();
+    recognition.lang = 'ru-RU';
+    recognition.continuous = false;
+    recognition.interimResults = false;
+    recognition.maxAlternatives = 1;
+    recognition.onstart = () => {
+      setIsAiListening(true);
+      setAiCashierStatus('Слушаю…');
+    };
+    recognition.onresult = (event: any) => {
+      const transcript = event.results?.[0]?.[0]?.transcript || '';
+      setAiCashierStatus(transcript ? `Вы сказали: «${transcript}»` : 'Не удалось распознать речь.');
+      void processAiCashierTranscript(transcript);
+    };
+    recognition.onerror = (event: any) => {
+      const message = event.error === 'not-allowed'
+        ? 'Разрешите доступ к микрофону в браузере.'
+        : 'Не удалось распознать речь. Попробуйте ещё раз.';
+      setAiCashierStatus(message);
+    };
+    recognition.onend = () => {
+      setIsAiListening(false);
+      speechRecognitionRef.current = null;
+    };
+    speechRecognitionRef.current = recognition;
+    try {
+      recognition.start();
+    } catch {
+      setIsAiListening(false);
+      setAiCashierStatus('Не удалось запустить микрофон. Попробуйте ещё раз.');
+    }
+  };
+
   // Camera scanning is handled in real-time by the BarcodeScanner modal
 
   const updateQty = (productId: string, delta: number) => {
@@ -1040,6 +1159,19 @@ export default function POS({ products, customers, sales, isOnline, onAddTransac
               )}
             </button>
 
+            <button
+              onClick={startAiCashierListening}
+              disabled={isAiListening}
+              className={`p-1.5 rounded-xl border flex items-center justify-center gap-1.5 font-bold font-mono transition active:scale-95 cursor-pointer ${isAiListening
+                ? 'bg-red-950/40 border-red-500/40 text-red-300'
+                : 'bg-cyan-950/30 border-cyan-500/30 text-cyan-300 hover:bg-cyan-950/50'
+              }`}
+              title="Голосовой AI-кассир: говорить по-русски"
+            >
+              {isAiListening ? <MicOff className="w-3.5 h-3.5 animate-pulse" /> : <Mic className="w-3.5 h-3.5" />}
+              <span className="text-[10px] uppercase tracking-wider">{isAiListening ? 'Слушаю' : 'AI-кассир'}</span>
+            </button>
+
             {/* Voice POS Assistant Toggle */}
             <button
               onClick={() => {
@@ -1059,6 +1191,11 @@ export default function POS({ products, customers, sales, isOnline, onAddTransac
               <span className="text-[10px] uppercase tracking-wider">{isVoiceActive ? 'Озвучка' : 'Без озвучки'}</span>
             </button>
 
+           {aiCashierStatus && (
+              <span className="hidden lg:block max-w-[260px] truncate text-[10px] text-cyan-300" title={aiCashierStatus}>
+                {aiCashierStatus}
+              </span>
+            )}
            <div className="h-4 w-px bg-slate-800 hidden sm:block"></div>
             <span className="text-slate-500 text-[11px]">Оператор:</span>
             <span className="font-semibold text-slate-300 bg-[#1C1E26] border border-slate-800 px-2.5 py-1.5 rounded-lg font-mono truncate max-w-[150px] sm:max-w-[200px]" title={cashierName}>

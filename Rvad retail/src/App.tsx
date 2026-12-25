@@ -456,7 +456,9 @@ function AppContent() {
   const { data: auditLogs = [] } = useQuery<SecurityAuditLog[]>({
     queryKey: ['auditLogs'],
     queryFn: () => api.auditLogs.list(),
-    enabled: !!currentUserId && (currentRole === UserRole.OWNER || currentRole === UserRole.ADMIN)
+    enabled: !!currentUserId && (currentRole === UserRole.OWNER || currentRole === UserRole.ADMIN),
+    refetchInterval: 15000,
+    refetchOnWindowFocus: true,
   });
 
   // API unauthorized event handler redirecting to login screen

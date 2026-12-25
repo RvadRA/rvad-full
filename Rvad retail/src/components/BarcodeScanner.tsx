@@ -22,7 +22,7 @@ import { Html5Qrcode, Html5QrcodeSupportedFormats, CameraDevice } from 'html5-qr
 import { Camera, X, RefreshCw, Zap, ZapOff, Vibrate, CheckCircle2 } from 'lucide-react';
 
 interface BarcodeScannerProps {
-  onScanSuccess: (barcode: string) => void;
+  onScanSuccess: (barcode: string) => { success: boolean; message: string } | void;
   onClose: () => void;
   placeholderText?: string;
   products?: { name: string; barcode: string }[];
@@ -41,32 +41,6 @@ function isFrontCamera(cameraLabel: string): boolean {
   );
 }
 
-/** Play a professional scan beep */
-function playBeep(success = true) {
-  try {
-    const ctx = new (window.AudioContext || (window as any).webkitAudioContext)();
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.type = 'sine';
-    if (success) {
-      osc.frequency.setValueAtTime(1046, ctx.currentTime);
-      osc.frequency.setValueAtTime(1318, ctx.currentTime + 0.06);
-      gain.gain.setValueAtTime(0.25, ctx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.22);
-      osc.start(ctx.currentTime);
-      osc.stop(ctx.currentTime + 0.22);
-    } else {
-      osc.frequency.setValueAtTime(400, ctx.currentTime);
-      gain.gain.setValueAtTime(0.15, ctx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.15);
-      osc.start(ctx.currentTime);
-      osc.stop(ctx.currentTime + 0.15);
-    }
-  } catch (_) {}
-}
-
 /** Vibrate the device if available */
 function vibrate(pattern: number | number[]) {
   try {
@@ -81,8 +55,9 @@ export default function BarcodeScanner({ onScanSuccess, onClose, placeholderText
   const [errorMessage, setErrorMessage] = useState('');
   const [torchAvailable, setTorchAvailable] = useState(false);
   const [torchOn, setTorchOn] = useState(false);
-  const [lastScanned, setLastScanned] = useState<string>('');
+  const [scanResult, setScanResult] = useState<{ success: boolean; message: string } | null>(null);
   const [scanFlash, setScanFlash] = useState(false);
+  const resultTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [isFront, setIsFront] = useState(false);
 
   const html5QrRef = useRef<Html5Qrcode | null>(null);
@@ -100,6 +75,7 @@ export default function BarcodeScanner({ onScanSuccess, onClose, placeholderText
     return () => {
       isMountedRef.current = false;
       if (noMatchResetTimerRef.current) clearTimeout(noMatchResetTimerRef.current);
+      if (resultTimerRef.current) clearTimeout(resultTimerRef.current);
     };
   }, []);
 
@@ -246,10 +222,19 @@ export default function BarcodeScanner({ onScanSuccess, onClose, placeholderText
 
           setScanFlash(true);
           setTimeout(() => setScanFlash(false), 400);
-          setLastScanned(decodedText);
-          playBeep(true);
-          vibrate([60, 30, 60]);
-          onScanSuccess(decodedText);
+          const result = onScanSuccess(decodedText);
+          if (result) {
+            setScanResult(result);
+            if (resultTimerRef.current) clearTimeout(resultTimerRef.current);
+            resultTimerRef.current = setTimeout(() => setScanResult(null), 1100);
+          }
+          // POS owns the single audible feedback sound so the scanner does not
+          // layer a second generic beep over the product-specific success/error tone.
+          if (result?.success) {
+            vibrate([45]);
+          } else {
+            vibrate([90, 40, 90]);
+          }
         },
         () => {
           // Re-arm scanning after the previous barcode is no longer visible.
@@ -472,12 +457,14 @@ export default function BarcodeScanner({ onScanSuccess, onClose, placeholderText
             </div>
           )}
 
-          {/* Last scanned badge */}
-          {lastScanned && (
-            <div className="flex items-center gap-2 bg-blue-500/8 border border-blue-500/20 px-3 py-2 rounded-xl text-xs">
-              <Camera className="w-3.5 h-3.5 text-blue-400 shrink-0" />
-              <span className="text-blue-300 font-mono font-bold truncate">{lastScanned}</span>
-              <span className="text-slate-500 shrink-0 ml-auto">Код считан · проверка товара</span>
+          {/* Brief POS lookup result: visible only after a real lookup */}
+          {scanResult && (
+            <div className={`flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-semibold ${scanResult.success
+              ? 'bg-emerald-500/10 border border-emerald-500/25 text-emerald-300'
+              : 'bg-rose-500/10 border border-rose-500/25 text-rose-300'
+            }`}>
+              <CheckCircle2 className="w-4 h-4 shrink-0" />
+              <span className="truncate">{scanResult.message}</span>
             </div>
           )}
 

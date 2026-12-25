@@ -787,7 +787,7 @@ export default function POS({ products, customers, sales, isOnline, onAddTransac
 
   const availableSaleUnits = (product: Product) => Math.max(0, Math.floor(product.stock));
 
-  const handleAddById = (productId: string): boolean => {
+  const handleAddById = (productId: string, options: { silent?: boolean } = {}): boolean => {
     const p = products.find(prod => prod.id === productId);
     if (!p) return false;
 
@@ -796,15 +796,19 @@ export default function POS({ products, customers, sales, isOnline, onAddTransac
     const currentQty = existing ? existing.quantity : 0;
 
     if (currentQty >= availableSaleUnits(p)) {
-      showToast(`Ошибка: Товар ${p.name} закончился на складе!`, 'error');
-      soundEngine.playError();
-      soundEngine.speak(`Ошибка, товар ${p.name} закончился на складе`);
+      if (!options.silent) {
+        showToast(`Ошибка: Товар ${p.name} закончился на складе!`, 'error');
+        soundEngine.playError();
+        soundEngine.speak(`Ошибка, товар ${p.name} закончился на складе`);
+      }
       return false;
     }
 
-    showToast(`${p.name} добавлен в чек`, 'success');
-    soundEngine.playScanSuccess();
-    soundEngine.speak(`${p.name}. Стоимость ${p.priceSell} рублей`);
+    if (!options.silent) {
+      showToast(`${p.name} добавлен в чек`, 'success');
+      soundEngine.playScanSuccess();
+      soundEngine.speak(`${p.name}. Стоимость ${p.priceSell} рублей`);
+    }
 
     setCart(prev => {
       const alreadyInCart = prev.find(item => item.product.id === productId);
@@ -821,25 +825,22 @@ export default function POS({ products, customers, sales, isOnline, onAddTransac
     return true;
   };
 
-  const handleScanBarcode = (barcode: string) => {
+  const handleScanBarcode = (barcode: string): { success: boolean; message: string } => {
     const normalizedBarcode = barcode.trim();
     const matched = products.find(p => String(p.barcode || '').trim() === normalizedBarcode);
     if (!matched) {
-      setScannerFeedback(`ОШИБКА: Штрихкод ${normalizedBarcode} не найден в базе`);
       soundEngine.playError();
-      soundEngine.speak(`Штрихкод ${normalizedBarcode} не найден`);
-      setTimeout(() => setScannerFeedback(''), 3000);
-      return;
+      return { success: false, message: 'Штрихкод не найден' };
     }
 
-    const added = handleAddById(matched.id);
+    const added = handleAddById(matched.id, { silent: true });
     if (added) {
-      setScannerFeedback(`УСПЕШНО: '${matched.name}' добавлен в чек`);
-      setTimeout(() => setScannerFeedback(''), 2500);
-    } else {
-      setScannerFeedback(`ОШИБКА: '${matched.name}' не добавлен в чек`);
-      setTimeout(() => setScannerFeedback(''), 3000);
+      soundEngine.playScanSuccess();
+      return { success: true, message: `${matched.name} добавлен в чек` };
     }
+
+    soundEngine.playError();
+    return { success: false, message: `${matched.name}: нет доступного остатка` };
   };
 
   // Camera scanning is handled in real-time by the BarcodeScanner modal

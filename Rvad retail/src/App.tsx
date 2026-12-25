@@ -630,35 +630,8 @@ function AppContent() {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [authenticatingEmployee, enteredPin]);
 
-  // Background AI Inventory Analysis
-  useEffect(() => {
-    if (!isOnline) return;
-    const lastForecast = localStorage.getItem('last_auto_ai_forecast');
-    const today = new Date().toDateString();
-
-    if (lastForecast !== today && currentUserId) {
-      const timer = setTimeout(() => {
-        handleAutoAiForecast(today);
-      }, 5000);
-      return () => clearTimeout(timer);
-    }
-  }, [currentUserId, isOnline]);
-
-  const handleAutoAiForecast = async (today: string) => {
-    if (!isOnline) {
-      setSyncLogs(prev => [...prev, '[ONLINE ONLY] ИИ-прогноз доступен после восстановления интернета.']);
-      return;
-    }
-    try {
-      await api.ai.forecast(sales, products, undefined, true);
-      localStorage.setItem('last_auto_ai_forecast', today);
-      console.log('Daily AI Inventory Forecast completed automatically.');
-    } catch (error: any) {
-      console.error('Auto AI Forecast failed:', error);
-      setSyncLogs(prev => [...prev, `[ONLINE ONLY] ИИ-прогноз не выполнен: ${error.message || 'нет соединения с сервером'}.`]);
-      setTelegramToast({ message: 'ИИ-прогноз требует подключения к интернету и серверу.', type: 'OFFLINE' });
-    }
-  };
+  // AI forecasts are user-initiated from the AI module only.
+  // Do not run forecasts in the background or show connection warnings on app startup.
 
   // Persist currentUserId locally
   useEffect(() => {

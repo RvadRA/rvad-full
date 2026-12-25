@@ -230,7 +230,7 @@ export default function BarcodeScanner({ onScanSuccess, onClose, placeholderText
           }
           // POS owns the single audible feedback sound so the scanner does not
           // layer a second generic beep over the product-specific success/error tone.
-          if (result?.success) {
+          if (result && result.success) {
             vibrate([45]);
           } else {
             vibrate([90, 40, 90]);

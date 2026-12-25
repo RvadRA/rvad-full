@@ -2028,7 +2028,7 @@ function AppContent() {
           <form onSubmit={(event) => { event.preventDefault(); void handleReauthenticate(); }} className="w-full max-w-sm rounded-2xl border border-amber-500/30 bg-[#171A22] p-6 shadow-2xl">
             <h2 className="text-lg font-black text-white">Требуется повторная авторизация</h2>
             <p className="mt-2 text-sm text-slate-400">Локальная работа и сохранённые операции доступны. Введите PIN, чтобы возобновить синхронизацию с сервером.</p>
-            <input autoFocus type="password" inputMode="numeric" pattern="[0-9]{4}" maxLength={4} value={reauthPin} onChange={event => setReauthPin(event.target.value.replace(/\\D/g, '').slice(0, 4))} className="mt-4 w-full rounded-xl border border-slate-700 bg-[#0F1115] px-4 py-3 text-center text-xl tracking-[0.5em] text-white outline-none focus:border-sky-500" placeholder="••••" aria-label="PIN-код" />
+            <input autoFocus type="password" inputMode="numeric" pattern="[0-9]{4}" maxLength={4} value={reauthPin} onChange={event => setReauthPin(event.target.value.replace(/\D/g, '').slice(0, 4))} className="mt-4 w-full rounded-xl border border-slate-700 bg-[#0F1115] px-4 py-3 text-center text-xl tracking-[0.5em] text-white outline-none focus:border-sky-500" placeholder="••••" aria-label="PIN-код" />
             {reauthError && <p className="mt-3 text-xs text-amber-300">{reauthError}</p>}
             <button type="submit" disabled={reauthPin.length !== 4 || reauthBusy} className="mt-4 w-full rounded-xl bg-sky-600 px-4 py-3 font-bold text-white disabled:opacity-50">{reauthBusy ? 'Проверяем…' : 'Войти и продолжить синхронизацию'}</button>
           </form>

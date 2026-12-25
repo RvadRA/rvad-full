@@ -377,8 +377,8 @@ export default function BarcodeScanner({ onScanSuccess, onClose, placeholderText
         >
           {/* Scan success flash overlay */}
           {scanFlash && (
-            <div className="absolute inset-0 z-30 pointer-events-none bg-emerald-400/20 flex items-center justify-center">
-              <CheckCircle2 className="w-16 h-16 text-emerald-400 drop-shadow-[0_0_20px_rgba(52,211,153,0.9)]" />
+            <div className="absolute inset-0 z-30 pointer-events-none bg-blue-400/15 flex items-center justify-center">
+              <Camera className="w-14 h-14 text-blue-300 drop-shadow-[0_0_18px_rgba(96,165,250,0.7)]" />
             </div>
           )}
 
@@ -474,10 +474,10 @@ export default function BarcodeScanner({ onScanSuccess, onClose, placeholderText
 
           {/* Last scanned badge */}
           {lastScanned && (
-            <div className="flex items-center gap-2 bg-emerald-500/8 border border-emerald-500/20 px-3 py-2 rounded-xl text-xs">
-              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-              <span className="text-emerald-300 font-mono font-bold truncate">{lastScanned}</span>
-              <span className="text-slate-500 shrink-0 ml-auto">Последний</span>
+            <div className="flex items-center gap-2 bg-blue-500/8 border border-blue-500/20 px-3 py-2 rounded-xl text-xs">
+              <Camera className="w-3.5 h-3.5 text-blue-400 shrink-0" />
+              <span className="text-blue-300 font-mono font-bold truncate">{lastScanned}</span>
+              <span className="text-slate-500 shrink-0 ml-auto">Код считан · проверка товара</span>
             </div>
           )}
 

@@ -8,6 +8,43 @@ import { UserRole } from '../../src/types';
 
 const router = Router();
 
+const syncAuditAction = (type: string, success: boolean) => {
+  const labels: Record<string, string> = {
+    PRODUCT_CREATE: 'Создание товара', PRODUCT_UPDATE: 'Изменение товара', PRODUCT_DELETE: 'Удаление товара',
+    CATEGORY_CREATE: 'Создание категории', CATEGORY_UPDATE: 'Изменение категории', CATEGORY_DELETE: 'Удаление категории',
+    CUSTOMER_CREATE: 'Создание клиента', CUSTOMER_UPDATE: 'Изменение клиента', CUSTOMER_DELETE: 'Удаление клиента',
+    SUPPLIER_CREATE: 'Создание поставщика', SUPPLIER_UPDATE: 'Изменение поставщика', SUPPLIER_DELETE: 'Удаление поставщика',
+    STOCK_CORRECTION: 'Корректировка остатка', GOODS_RECEIPT: 'Приход товара',
+    SALE_TRANSACTION: 'Продажа', DEBT_PAYMENT: 'Погашение долга',
+    EXPENSE_CREATE: 'Создание расхода', EXPENSE_UPDATE: 'Изменение расхода', EXPENSE_DELETE: 'Удаление расхода',
+  };
+  return `${labels[type] || type}: ${success ? 'синхронизировано' : 'ошибка синхронизации'}`;
+};
+
+const writeSyncAudit = async (task: any, taskId: string, user: any, success: boolean, error?: string) => {
+  const safePayload = task?.payload && typeof task.payload === 'object' ? task.payload : {};
+  const subject = safePayload.name || safePayload.productName || safePayload.customerName || safePayload.company || safePayload.id || '';
+  const details = [
+    `Операция: ${task?.type || 'UNKNOWN'}`,
+    subject ? `Объект: ${String(subject).slice(0, 180)}` : '',
+    `ID операции: ${taskId}`,
+    success ? 'Результат: данные подтверждены сервером.' : `Причина: ${String(error || 'Неизвестная ошибка').slice(0, 1000)}`,
+  ].filter(Boolean).join(' | ');
+  try {
+    await db.insert(securityAuditLogs).values({
+      id: `aud-sync-${taskId}`.slice(0, 255),
+      timestamp: task?.timestamp ? new Date(task.timestamp) : new Date(),
+      role: user?.role || UserRole.OWNER,
+      userName: user?.name || 'Неизвестный сотрудник',
+      action: syncAuditAction(String(task?.type || 'UNKNOWN'), success),
+      details,
+      severity: success ? 'INFO' : 'DANGER',
+    }).onConflictDoNothing();
+  } catch (auditError: any) {
+    console.error('[AUDIT] Не удалось записать результат синхронизации:', auditError?.message || auditError);
+  }
+};
+
 router.get('/backups/offline-snapshots', requireAuth([UserRole.OWNER, UserRole.ADMIN]), async (_req: any, res) => {
   try {
     const snapshots = await db.select().from(offlineBackupSnapshots);
@@ -512,9 +549,13 @@ router.post('/session/sync', requireAuth(), async (req, res) => {
             return { taskId, status: 'PENDING' };
           });
           results.push(resolveResult);
+          if (resolveResult.status === 'RESOLVED') {
+            await writeSyncAudit(task, taskId, (req as any).user, true);
+          }
         } catch (err: any) {
           console.error(`Offline sync conflict for task ${taskId}:`, err.message);
           await db.update(syncTasks).set({ status: 'CONFLICT' }).where(eq(syncTasks.id, taskId));
+          await writeSyncAudit(task, taskId, (req as any).user, false, err?.message || String(err));
           results.push({ taskId, status: 'CONFLICT', error: err.message });
           blockedByConflict = true;
         }

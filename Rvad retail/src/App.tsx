@@ -1613,15 +1613,19 @@ function AppContent() {
     queryClient.setQueryData(['correctionLogs'], nextLogs);
     if (expense) queryClient.setQueryData(['expenses'], nextExpenses);
 
-    await createAndSyncOfflineTask('GOODS_RECEIPT', payload, timestamp);
-    setSyncLogs(prev => [...prev, isOnline
-      ? '[ЗАКУПКА] Приход сохранён; серверная синхронизация подтверждена либо операция оставлена в очереди.'
-      : '[ОФЛАЙН] Приход товара и расчёт с поставщиком сохранены локально.']);
-    queryClient.invalidateQueries({ queryKey: ['products'] });
-    queryClient.invalidateQueries({ queryKey: ['suppliers'] });
-    queryClient.invalidateQueries({ queryKey: ['expenses'] });
-    queryClient.invalidateQueries({ queryKey: ['auditLogs'] });
-    queryClient.invalidateQueries({ queryKey: ['correctionLogs'] });
+    const synced = await createAndSyncOfflineTask('GOODS_RECEIPT', payload, timestamp);
+    setSyncLogs(prev => [...prev, synced
+      ? '[ЗАКУПКА] Накладная подтверждена сервером и сохранена.'
+      : '[ОФЛАЙН] Накладная, остаток и расчёт с поставщиком сохранены локально; ожидают синхронизации.']);
+    // Refetch only after a confirmed commit. A stale server response must never
+    // replace a locally queued receipt, supplier balance or stock movement.
+    if (synced) {
+      queryClient.invalidateQueries({ queryKey: ['products'] });
+      queryClient.invalidateQueries({ queryKey: ['suppliers'] });
+      queryClient.invalidateQueries({ queryKey: ['expenses'] });
+      queryClient.invalidateQueries({ queryKey: ['auditLogs'] });
+      queryClient.invalidateQueries({ queryKey: ['correctionLogs'] });
+    }
   };
 
   const handleTriggerSync = async (includeConflicts = true) => {

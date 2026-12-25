@@ -1038,63 +1038,70 @@ router.post('/ai/cashier/interpret', requireAuth(), async (req, res) => {
 
 // POST /api/ai/cashier/live-token — issue a short-lived, single-use Gemini Live credential.
 router.post('/ai/cashier/live-token', requireAuth(), async (req, res) => {
+  const requestId = `live-${Date.now().toString(36)}`;
+  const log = (stage: string, details: Record<string, unknown> = {}) =>
+    console.info('[AI Live Diagnostic]', JSON.stringify({ requestId, stage, at: new Date().toISOString(), ...details }));
   const key = process.env.GEMINI_API_KEY;
+  log('TOKEN_REQUEST_RECEIVED', { hasApiKey: Boolean(key), keyPrefix: key ? key.slice(0, 4) : null });
   if (!key) {
-    return res.status(503).json({ error: 'Gemini API не настроен на сервере. Проверьте GEMINI_API_KEY.' });
+    log('TOKEN_REQUEST_FAILED', { reason: 'GEMINI_API_KEY_MISSING' });
+    return res.status(503).json({ requestId, stage: 'TOKEN_REQUEST', code: 'GEMINI_API_KEY_MISSING', error: 'На сервере Render отсутствует GEMINI_API_KEY.' });
   }
   try {
-  const liveModels = ['gemini-live-1', 'gemini-4-live'];
-  const excludedModels = Array.isArray(req.body?.excludeModels)
-    ? req.body.excludeModels.filter((model: unknown): model is string => typeof model === 'string')
-    : [];
-  const modelsToTry = liveModels.filter(model => !excludedModels.includes(model));
-  const failures: string[] = [];
-  if (modelsToTry.length === 0) {
-    return res.status(503).json({ error: 'Все доступные модели Gemini Live уже проверены и недоступны.' });
-  }
-  // Current Gemini Live ephemeral tokens for BidiGenerateContent use v1beta.
-  const liveAi = new GoogleGenAI({
-    apiKey: key,
-    httpOptions: { apiVersion: 'v1beta' },
-  });
-
-  for (const model of modelsToTry) {
-    try {
-      const now = Date.now();
-      const token = await liveAi.authTokens.create({
-        config: {
-          uses: 1,
-          expireTime: new Date(now + 30 * 60 * 1000).toISOString(),
-          newSessionExpireTime: new Date(now + 60 * 1000).toISOString(),
-          liveConnectConstraints: {
-            model,
-            config: {
-              responseModalities: ['AUDIO'],
-              inputAudioTranscription: {},
-              outputAudioTranscription: {},
-              sessionResumption: {},
+    const liveModels = ['gemini-live-1', 'gemini-4-live'];
+    const excludedModels = Array.isArray(req.body?.excludeModels)
+      ? req.body.excludeModels.filter((model: unknown): model is string => typeof model === 'string')
+      : [];
+    const modelsToTry = liveModels.filter(model => !excludedModels.includes(model));
+    const failures: Array<{ model: string; status?: number; code?: string; message: string }> = [];
+    if (!modelsToTry.length) {
+      log('NO_MODELS_LEFT', { excludedModels });
+      return res.status(503).json({ requestId, stage: 'MODEL_SELECTION', code: 'NO_MODELS_LEFT', error: 'Все модели уже проверены.', diagnostics: failures });
+    }
+    const liveAi = new GoogleGenAI({ apiKey: key, httpOptions: { apiVersion: 'v1beta' } });
+    for (const model of modelsToTry) {
+      log('TOKEN_CREATE_STARTED', { model, apiVersion: 'v1beta' });
+      try {
+        const now = Date.now();
+        const token = await liveAi.authTokens.create({
+          config: {
+            uses: 1,
+            expireTime: new Date(now + 30 * 60 * 1000).toISOString(),
+            newSessionExpireTime: new Date(now + 60 * 1000).toISOString(),
+            liveConnectConstraints: {
+              model,
+              config: {
+                responseModalities: ['AUDIO'],
+                inputAudioTranscription: {},
+                outputAudioTranscription: {},
+                sessionResumption: {},
+              },
             },
           },
-        },
-      });
-      if (!token?.name) throw new Error('Gemini did not return an ephemeral Live token');
-      console.info(`[AI Cashier] Gemini Live token issued for ${model}`);
-      res.setHeader('Cache-Control', 'no-store, private');
-      return res.json({ token: token.name, model });
-    } catch (error: any) {
-      const detail = error?.message || String(error);
-      failures.push(`${model}: ${detail}`);
-      console.warn(`[AI Cashier] Live model unavailable; trying next model. ${model}: ${detail}`);
+        });
+        if (!token?.name) throw new Error('Google returned an empty ephemeral token');
+        log('TOKEN_CREATE_SUCCEEDED', { model });
+        res.setHeader('Cache-Control', 'no-store, private');
+        return res.json({ requestId, token: token.name, model, diagnostics: [{ stage: 'TOKEN_CREATE_SUCCEEDED', model }] });
+      } catch (error: any) {
+        const message = String(error?.message || error || 'Unknown Google API error').slice(0, 1200);
+        const status = Number(error?.status || error?.statusCode || error?.response?.status) || undefined;
+        const code = String(error?.code || error?.error?.status || '').slice(0, 120);
+        failures.push({ model, status, code, message });
+        log('TOKEN_CREATE_FAILED', { model, status, code, message });
+      }
     }
-  }
-
-  console.error('[AI Cashier] All Gemini Live models failed:', failures);
-  return res.status(502).json({
-    error: 'Не удалось получить доступ ни к одной доступной модели Gemini Live. Проверьте доступ Live API для GEMINI_API_KEY.',
-  });
+    log('ALL_MODELS_FAILED', { failures });
+    return res.status(502).json({
+      requestId, stage: 'TOKEN_CREATE', code: 'ALL_MODELS_FAILED',
+      error: 'Google отклонил выдачу Live-токена для всех настроенных моделей.',
+      diagnostics: failures,
+    });
   } catch (error: any) {
-    console.error('[AI Cashier] Gemini Live token route failed:', error?.message || 'Unknown error');
-    return res.status(502).json({ error: 'Не удалось подключиться к Gemini Live API.' });
+    const message = String(error?.message || error || 'Unknown error').slice(0, 1200);
+    const status = Number(error?.status || error?.statusCode || error?.response?.status) || undefined;
+    log('TOKEN_ROUTE_EXCEPTION', { status, message });
+    return res.status(502).json({ requestId, stage: 'TOKEN_ROUTE', code: 'TOKEN_ROUTE_EXCEPTION', error: message });
   }
 });
 export default router;

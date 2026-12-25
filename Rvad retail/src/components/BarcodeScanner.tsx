@@ -41,32 +41,6 @@ function isFrontCamera(cameraLabel: string): boolean {
   );
 }
 
-/** Play a professional scan beep */
-function playBeep(success = true) {
-  try {
-    const ctx = new (window.AudioContext || (window as any).webkitAudioContext)();
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.type = 'sine';
-    if (success) {
-      osc.frequency.setValueAtTime(1046, ctx.currentTime);
-      osc.frequency.setValueAtTime(1318, ctx.currentTime + 0.06);
-      gain.gain.setValueAtTime(0.25, ctx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.22);
-      osc.start(ctx.currentTime);
-      osc.stop(ctx.currentTime + 0.22);
-    } else {
-      osc.frequency.setValueAtTime(400, ctx.currentTime);
-      gain.gain.setValueAtTime(0.15, ctx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.15);
-      osc.start(ctx.currentTime);
-      osc.stop(ctx.currentTime + 0.15);
-    }
-  } catch (_) {}
-}
-
 /** Vibrate the device if available */
 function vibrate(pattern: number | number[]) {
   try {
@@ -254,11 +228,11 @@ export default function BarcodeScanner({ onScanSuccess, onClose, placeholderText
             if (resultTimerRef.current) clearTimeout(resultTimerRef.current);
             resultTimerRef.current = setTimeout(() => setScanResult(null), 1100);
           }
+          // POS owns the single audible feedback sound so the scanner does not
+          // layer a second generic beep over the product-specific success/error tone.
           if (result?.success) {
-            playBeep(true);
             vibrate([45]);
           } else {
-            playBeep(false);
             vibrate([90, 40, 90]);
           }
         },

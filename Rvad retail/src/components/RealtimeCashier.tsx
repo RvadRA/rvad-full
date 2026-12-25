@@ -224,8 +224,8 @@ export default function RealtimeCashier({ open, cashierName, onClose, onCommand 
     }
   };
 
-  const startConversation = async () => {
-    if (phase === 'connecting' || socketRef.current) return;
+  const startConversation = async (excludeModels: string[] = [], automaticFallback = false) => {
+    if ((!automaticFallback && phase === 'connecting') || socketRef.current) return;
     cleanup();
     setError('');
     setAssistantText('');
@@ -240,7 +240,7 @@ export default function RealtimeCashier({ open, cashierName, onClose, onCommand 
       });
       microphoneRef.current = stream;
       const [credentials, inputContext, outputContext] = await Promise.all([
-        api.ai.createGeminiLiveToken(),
+        api.ai.createGeminiLiveToken(excludeModels),
         Promise.resolve(new AudioContext()),
         Promise.resolve(new AudioContext({ sampleRate: OUTPUT_RATE }))
       ]);
@@ -288,7 +288,16 @@ export default function RealtimeCashier({ open, cashierName, onClose, onCommand 
         }));
         clearSetupTimeout();
         setupTimeoutRef.current = window.setTimeout(() => {
-          failConnection('Gemini принял WebSocket, но не подтвердил настройку за 15 секунд. Проверьте модель и доступ Live API для GEMINI_API_KEY.');
+          const failedModel = credentials.model;
+          cleanup();
+          const nextModels = [...excludeModels, failedModel];
+          if (nextModels.length < SUPPORTED_LIVE_MODELS.size) {
+            setAssistantText(`Модель ${failedModel} не подтвердила подключение. Переключаюсь на резервную модель…`);
+            void startConversation(nextModels, true);
+          } else {
+            setError('Не удалось подключиться ни к одной доступной модели Gemini Live. Проверьте доступ Live API для GEMINI_API_KEY.');
+            setPhase('error');
+          }
         }, CONNECTION_TIMEOUT_MS);
       };
       socket.onmessage = (event) => {

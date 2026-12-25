@@ -265,9 +265,9 @@ export default function RealtimeCashier({ open, cashierName, onClose, onCommand 
       await Promise.all([inputContext.resume(), outputContext.resume()]);
 
       const token = encodeURIComponent(credentials.token);
-      // Gemini Live BidiGenerateContent ephemeral tokens use the v1beta constrained WebSocket endpoint.
-      const url = `wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContentConstrained?access_token=${token}`;
-      addDiagnostic('WEBSOCKET_CONNECTING', `model=${credentials.model}, api=v1beta`);
+      // Google GenAI ephemeral AuthTokens are currently supported on the v1alpha constrained Live endpoint.
+      const url = `wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1alpha.GenerativeService.BidiGenerateContentConstrained?access_token=${token}`;
+      addDiagnostic('WEBSOCKET_CONNECTING', `model=${credentials.model}, api=v1alpha`);
       const socket = new WebSocket(url);
       socketRef.current = socket;
       socket.onopen = () => {
@@ -306,6 +306,7 @@ export default function RealtimeCashier({ open, cashierName, onClose, onCommand 
         clearSetupTimeout();
         setupTimeoutRef.current = window.setTimeout(() => {
           const failedModel = credentials.model;
+          addDiagnostic('SETUP_TIMEOUT', `Нет setupComplete за ${CONNECTION_TIMEOUT_MS} мс; модель=${failedModel}. Соединение закрывается клиентским таймером.`);
           cleanup();
           const nextModels = [...excludeModels, failedModel];
           if (nextModels.length < SUPPORTED_LIVE_MODELS.size) {
@@ -320,7 +321,11 @@ export default function RealtimeCashier({ open, cashierName, onClose, onCommand 
       socket.onmessage = (event) => {
         try {
           const data = typeof event.data === 'string' ? event.data : '';
-          if (data) void handleMessage(JSON.parse(data));
+          if (data) {
+            const parsed = JSON.parse(data);
+            addDiagnostic('SERVER_MESSAGE', `keys=${Object.keys(parsed || {}).join(',')}; payload=${JSON.stringify(parsed).slice(0, 900)}`);
+            void handleMessage(parsed);
+          }
         } catch {
           failConnection('Получено некорректное сообщение от Gemini Live.');
         }

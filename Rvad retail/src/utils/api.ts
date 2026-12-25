@@ -376,6 +376,22 @@ export const api = {
   },
 
   ai: {
+    interpretCashierCommand(input: {
+      transcript: string;
+      products: Array<Pick<Product, 'id' | 'name' | 'barcode' | 'sku' | 'unit' | 'saleUnit' | 'stock' | 'priceSell' | 'priceWholesale'>>;
+      customers: Array<Pick<Customer, 'id' | 'name' | 'phone'>>;
+    }): Promise<{
+      intent: 'add_products' | 'select_customer' | 'set_payment_method' | 'clear_cart' | 'answer' | 'clarify' | 'not_found';
+      message: string;
+      items: Array<{ productId: string; quantity: number }>;
+      customerId: string | null;
+      paymentMethod: 'CASH' | 'CARD' | 'DEBT' | null;
+    }> {
+      return apiRequest('/api/ai/cashier/interpret', {
+        method: 'POST',
+        body: JSON.stringify(input)
+      });
+    },
     barcode(code: string): Promise<any> {
       return apiRequest<any>(`/api/barcode?code=${encodeURIComponent(code)}`);
     },

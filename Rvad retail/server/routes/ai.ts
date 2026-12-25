@@ -1038,12 +1038,19 @@ router.post('/ai/cashier/interpret', requireAuth(), async (req, res) => {
 
 // POST /api/ai/cashier/live-token — issue a short-lived, single-use Gemini Live credential.
 router.post('/ai/cashier/live-token', requireAuth(), async (_req, res) => {
-  if (!ai || !process.env.GEMINI_API_KEY) {
+  const key = process.env.GEMINI_API_KEY;
+  if (!key) {
     return res.status(503).json({ error: 'Gemini API не настроен на сервере. Проверьте GEMINI_API_KEY.' });
   }
   try {
+    // Ephemeral auth tokens for the constrained Live WebSocket endpoint are v1alpha-only.
+    // Keep this client separate so the rest of RetailOS Gemini requests stay on their existing API version.
+    const liveAi = new GoogleGenAI({
+      apiKey: key,
+      httpOptions: { apiVersion: 'v1alpha' },
+    });
     const now = Date.now();
-    const token = await (ai as any).authTokens.create({
+    const token = await liveAi.authTokens.create({
       config: {
         uses: 1,
         expireTime: new Date(now + 30 * 60 * 1000).toISOString(),
@@ -1054,11 +1061,10 @@ router.post('/ai/cashier/live-token', requireAuth(), async (_req, res) => {
             responseModalities: ['AUDIO'],
             inputAudioTranscription: {},
             outputAudioTranscription: {},
-            sessionResumption: {}
-          }
+            sessionResumption: {},
+          },
         },
-        httpOptions: { apiVersion: 'v1beta' }
-      }
+      },
     });
     if (!token?.name) throw new Error('Gemini did not return an ephemeral Live token');
     res.setHeader('Cache-Control', 'no-store, private');
@@ -1068,5 +1074,4 @@ router.post('/ai/cashier/live-token', requireAuth(), async (_req, res) => {
     return res.status(502).json({ error: 'Не удалось создать временный доступ к Gemini Live. Проверьте доступность Live API для ключа.' });
   }
 });
-
 export default router;

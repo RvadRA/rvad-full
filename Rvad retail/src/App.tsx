@@ -2561,7 +2561,7 @@ function AppContent() {
             </div>
           )}
 
-          {activeTab === 'pos' && (
+          <div className={activeTab === 'pos' ? 'block' : 'hidden'}>
             <POS
               products={products}
               customers={customers}
@@ -2570,7 +2570,7 @@ function AppContent() {
               cashierName={`${currentName} (${roleDisplay})`}
               onAddTransaction={handleAddTransaction}
             />
-          )}
+          </div>
 
           {activeTab === 'orders' && (
             <Orders

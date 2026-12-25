@@ -1,4 +1,4 @@
-import { Router } from 'express';
+import express, { Router } from 'express';
 import { GoogleGenAI } from "@google/genai";
 import * as XLSX from "xlsx";
 import { requireAuth } from '../middleware/requireAuth';
@@ -1029,6 +1029,78 @@ router.post('/ai/cashier/interpret', requireAuth(), async (req, res) => {
   } catch (error: any) {
     console.error('AI Cashier interpretation failed:', error);
     return res.status(502).json({ error: 'Не удалось обработать команду. Попробуйте ещё раз.' });
+  }
+});
+
+
+// POST /api/ai/cashier/realtime — authenticated WebRTC signaling proxy.
+// The standard OpenAI API key stays on the server; the browser receives only the SDP answer.
+router.post('/ai/cashier/realtime', express.text({ type: 'application/sdp', limit: '64kb' }), requireAuth(), async (req, res) => {
+  const sdpOffer = typeof req.body === 'string' ? req.body : '';
+  if (!sdpOffer.startsWith('v=0') || sdpOffer.length > 64 * 1024) {
+    return res.status(400).json({ error: 'Некорректное SDP-предложение для голосового соединения.' });
+  }
+  const apiKey = process.env.OPENAI_API_KEY;
+  if (!apiKey) {
+    return res.status(503).json({ error: 'Голосовой AI не настроен: на сервере отсутствует OPENAI_API_KEY.' });
+  }
+
+  try {
+    const session = {
+      type: 'realtime',
+      model: 'gpt-realtime-2.1',
+      instructions: [
+        'Ты — голосовой AI-кассир RetailOS. Всегда говори на русском языке, естественно, дружелюбно и короткими фразами.',
+        'Сразу после подключения поздоровайся и скажи: «Здравствуйте! Я AI-кассир RetailOS. Я вас слушаю. Назовите товар или задайте вопрос».',
+        'Поддерживай непрерывный разговор. Не проси пользователя повторно нажимать микрофон после каждой фразы.',
+        'Для любых действий с корзиной, товарами, покупателем или способом оплаты обязательно вызывай инструмент cashier_command с точной исходной фразой пользователя.',
+        'Не утверждай, что действие выполнено, пока инструмент не вернул результат. Не проводи оплату и не завершай продажу. Очистка корзины требует подтверждения пользователя.',
+        'Если инструмент просит уточнение или сообщает, что товар не найден, задай пользователю короткий уточняющий вопрос.',
+        'На общие вопросы отвечай как голосовой помощник магазина, не выдумывай остатки, цены или факты.'
+      ].join(' '),
+      audio: {
+        input: {
+          noise_reduction: { type: 'near_field' },
+          turn_detection: { type: 'semantic_vad', eagerness: 'medium', create_response: true, interrupt_response: true },
+          transcription: { model: 'gpt-live-transcribe', languages: ['ru'] }
+        },
+        output: { voice: 'marin' }
+      },
+      tools: [{
+        type: 'function',
+        name: 'cashier_command',
+        description: 'Передать распознанную фразу кассира для проверки и выполнения безопасного действия в POS. Вызывай для изменения корзины, выбора клиента или способа оплаты.',
+        parameters: {
+          type: 'object',
+          properties: { transcript: { type: 'string', description: 'Точная фраза пользователя на русском языке' } },
+          required: ['transcript'],
+          additionalProperties: false
+        }
+      }],
+      tool_choice: 'auto'
+    };
+
+    const form = new FormData();
+    form.set('sdp', new Blob([sdpOffer], { type: 'application/sdp' }), 'offer.sdp');
+    form.set('session', new Blob([JSON.stringify(session)], { type: 'application/json' }), 'session.json');
+    const upstream = await fetch('https://api.openai.com/v1/realtime/calls', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${apiKey}`, Accept: 'application/sdp' },
+      body: form,
+      signal: AbortSignal.timeout(30000)
+    });
+    const answer = await upstream.text();
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Content-Type', upstream.ok ? 'application/sdp' : 'application/json');
+    if (!upstream.ok) {
+      console.error('[AI Cashier] Realtime session rejected:', upstream.status, answer.slice(0, 500));
+      return res.status(upstream.status >= 400 && upstream.status < 500 ? upstream.status : 502)
+        .json({ error: 'Не удалось создать голосовую сессию. Проверьте API-ключ и доступ к Realtime API.' });
+    }
+    return res.status(201).send(answer);
+  } catch (error: any) {
+    console.error('[AI Cashier] Realtime signaling failed:', error?.name || 'UnknownError');
+    return res.status(502).json({ error: 'Не удалось подключить голосовой режим. Проверьте сеть и повторите попытку.' });
   }
 });
 

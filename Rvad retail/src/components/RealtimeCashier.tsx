@@ -288,7 +288,7 @@ export default function RealtimeCashier({ open, cashierName, onClose, onCommand 
       };
       socket.onclose = (event) => {
         if (socketRef.current === socket) socketRef.current = null;
-        if (mountedRef.current && phase !== 'idle' && event.code !== 1000) {
+        if (mountedRef.current && event.code !== 1000) {
           setError('Соединение с Gemini Live закрыто. Запустите разговор снова.');
           setPhase('error');
         }

@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { AudioLines, Bot, LoaderCircle, Mic, Minimize2, PhoneOff, WifiOff } from 'lucide-react';
 import { api } from '../utils/api';
 
@@ -346,7 +347,7 @@ export default function RealtimeCashier({ open, cashierName, onClose, onCommand 
   const statusColor = phase === 'error' ? 'bg-rose-400' : active ? 'bg-emerald-400 animate-pulse' : 'bg-slate-500';
 
   if (minimized) {
-    return (
+    return createPortal(
       <div className="fixed bottom-4 right-4 z-[200] flex items-center gap-2 rounded-full border border-cyan-400/40 bg-[#10141d] p-2 text-white shadow-2xl shadow-cyan-950/50">
         <button type="button" onClick={() => setMinimized(false)} className="flex items-center gap-2 rounded-full pr-2 text-left" aria-label="Развернуть AI-кассира">
           <span className="relative flex h-12 w-12 items-center justify-center rounded-full bg-gradient-to-br from-cyan-400 to-blue-700 shadow-lg">
@@ -359,11 +360,12 @@ export default function RealtimeCashier({ open, cashierName, onClose, onCommand 
           </span>
         </button>
         <button type="button" onClick={stopConversation} className="rounded-full bg-rose-600 p-2.5" aria-label="Завершить разговор" title="Завершить разговор"><PhoneOff className="h-4 w-4" /></button>
-      </div>
+      </div>,
+      document.body
     );
   }
 
-  return (
+  return createPortal(
     <div className="pointer-events-none fixed inset-x-0 bottom-3 z-[200] flex justify-end px-3 sm:bottom-4 sm:right-4 sm:left-auto sm:px-0" role="dialog" aria-modal="false" aria-label="Голосовой AI-кассир">
       <div className="pointer-events-auto relative flex max-h-[82vh] w-full max-w-md flex-col items-center overflow-y-auto rounded-[2rem] border border-cyan-500/30 bg-[#10141df5] px-5 py-5 text-center text-slate-100 shadow-2xl shadow-black/50 backdrop-blur-xl">
         <div className="mb-1 flex w-full items-center justify-between">
@@ -389,6 +391,7 @@ export default function RealtimeCashier({ open, cashierName, onClose, onCommand 
         </div>
         <p className="mt-4 text-[10px] leading-relaxed text-slate-600">Голосовой поток использует Gemini Live API и требует интернет-соединения. Сверните окно, чтобы продолжить работу с кассой.</p>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }

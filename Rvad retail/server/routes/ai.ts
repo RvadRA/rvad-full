@@ -1,9 +1,12 @@
-import { Router } from 'express';
+import express, { Router } from 'express';
+import dotenv from 'dotenv';
 import { GoogleGenAI } from "@google/genai";
 import * as XLSX from "xlsx";
 import { requireAuth } from '../middleware/requireAuth';
 
 const router = Router();
+
+dotenv.config();
 
 // Initialize Gemini client
 let ai: GoogleGenAI | null = null;
@@ -1029,6 +1032,40 @@ router.post('/ai/cashier/interpret', requireAuth(), async (req, res) => {
   } catch (error: any) {
     console.error('AI Cashier interpretation failed:', error);
     return res.status(502).json({ error: 'Не удалось обработать команду. Попробуйте ещё раз.' });
+  }
+});
+
+
+// POST /api/ai/cashier/live-token — issue a short-lived, single-use Gemini Live credential.
+router.post('/ai/cashier/live-token', requireAuth(), async (_req, res) => {
+  if (!ai || !process.env.GEMINI_API_KEY) {
+    return res.status(503).json({ error: 'Gemini API не настроен на сервере. Проверьте GEMINI_API_KEY.' });
+  }
+  try {
+    const now = Date.now();
+    const token = await (ai as any).authTokens.create({
+      config: {
+        uses: 1,
+        expireTime: new Date(now + 30 * 60 * 1000).toISOString(),
+        newSessionExpireTime: new Date(now + 60 * 1000).toISOString(),
+        liveConnectConstraints: {
+          model: 'models/gemini-3.8-live',
+          config: {
+            responseModalities: ['AUDIO'],
+            inputAudioTranscription: {},
+            outputAudioTranscription: {},
+            sessionResumption: {}
+          }
+        },
+        httpOptions: { apiVersion: 'v1beta' }
+      }
+    });
+    if (!token?.name) throw new Error('Gemini did not return an ephemeral Live token');
+    res.setHeader('Cache-Control', 'no-store, private');
+    return res.json({ token: token.name, model: 'gemini-3.8-live' });
+  } catch (error: any) {
+    console.error('[AI Cashier] Gemini Live token creation failed:', error?.message || 'Unknown error');
+    return res.status(502).json({ error: 'Не удалось создать временный доступ к Gemini Live. Проверьте доступность Live API для ключа.' });
   }
 });
 

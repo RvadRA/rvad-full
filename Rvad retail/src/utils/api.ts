@@ -376,6 +376,22 @@ export const api = {
   },
 
   ai: {
+    async createGeminiLiveToken(): Promise<{ token: string; model: string }> {
+      const response = await fetch('/api/ai/cashier/live-token', {
+        method: 'POST',
+        headers: jwtToken ? { Authorization: `Bearer ${jwtToken}` } : {},
+        cache: 'no-store',
+      });
+      if (response.status === 401) {
+        apiTokenManager.setToken(null);
+        window.dispatchEvent(new Event('api-unauthorized'));
+      }
+      if (!response.ok) {
+        const data = await response.json().catch(() => ({}));
+        throw new ApiError(data?.error || 'Не удалось подключить Gemini Live.', response.status);
+      }
+      return response.json();
+    },
     interpretCashierCommand(input: {
       transcript: string;
       products: Array<Pick<Product, 'id' | 'name' | 'barcode' | 'sku' | 'unit' | 'saleUnit' | 'stock' | 'priceSell' | 'priceWholesale'>>;

@@ -2024,7 +2024,7 @@ function AppContent() {
     <div className={`min-h-screen bg-[#0F1115] font-sans text-slate-200 flex flex-col antialiased selection:bg-blue-600 selection:text-white pb-10 theme-${currentTheme}`}>
 
       {authRequired && (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/75 backdrop-blur-sm p-4">
+        <div className="fixed top-20 right-4 z-[100] w-[calc(100%-2rem)] max-w-sm">
           <form onSubmit={(event) => { event.preventDefault(); void handleReauthenticate(); }} className="w-full max-w-sm rounded-2xl border border-amber-500/30 bg-[#171A22] p-6 shadow-2xl">
             <h2 className="text-lg font-black text-white">Требуется повторная авторизация</h2>
             <p className="mt-2 text-sm text-slate-400">Локальная работа и сохранённые операции доступны. Введите PIN, чтобы возобновить синхронизацию с сервером.</p>

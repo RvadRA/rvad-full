@@ -313,18 +313,49 @@ function AppContent() {
       // Hydrate the POS from IndexedDB first. A slow/unreachable API must not
       // delay the product catalog on an offline app restart.
       const cached = await getOfflineRecord<Product[]>('products').catch(() => undefined);
+      const applyPendingInventoryTasks = async (serverProducts: Product[]) => {
+        const queued = await getOfflineQueue().catch(() => []);
+        const merged = new Map(serverProducts.map(product => [product.id, product]));
+        for (const task of queued) {
+          const payload: any = task.payload || {};
+          if (task.type === 'PRODUCT_CREATE' && payload.id) {
+            merged.set(payload.id, payload as Product);
+          } else if (task.type === 'PRODUCT_UPDATE' && payload.id) {
+            const serverProduct = merged.get(payload.id);
+            if (serverProduct) merged.set(payload.id, { ...serverProduct, ...payload, stock: serverProduct.stock });
+          } else if (task.type === 'STOCK_CORRECTION' && payload.productId && Number.isSafeInteger(payload.newStock)) {
+            const product = merged.get(payload.productId);
+            if (product) merged.set(product.id, { ...product, stock: payload.newStock });
+          } else if (task.type === 'GOODS_RECEIPT' && payload.correction?.productId) {
+            const correction = payload.correction;
+            const product = merged.get(correction.productId);
+            const delta = Number(correction.newStock) - Number(correction.oldStock);
+            if (product && Number.isSafeInteger(delta) && delta > 0) merged.set(product.id, { ...product, stock: product.stock + delta });
+          } else if (task.type === 'SALE_TRANSACTION' && Array.isArray(payload.items)) {
+            for (const item of payload.items) {
+              const product = merged.get(item.productId);
+              if (product && Number.isSafeInteger(item.quantity) && item.quantity > 0) {
+                merged.set(product.id, { ...product, stock: Math.max(0, product.stock - item.quantity) });
+              }
+            }
+          }
+        }
+        return Array.from(merged.values());
+      };
       if (cached) {
         void api.products.list().then(async fresh => {
-          await putOfflineRecord('products', fresh);
-          queryClient.setQueryData(['products'], fresh);
+          const reconciled = await applyPendingInventoryTasks(fresh);
+          await putOfflineRecord('products', reconciled);
+          queryClient.setQueryData(['products'], reconciled);
         }).catch(() => {
           // Keep the durable local catalog available while the server is offline.
         });
         return cached;
       }
       const fresh = await api.products.list();
-      await putOfflineRecord('products', fresh);
-      return fresh;
+      const reconciled = await applyPendingInventoryTasks(fresh);
+      await putOfflineRecord('products', reconciled);
+      return reconciled;
     },
     enabled: !!currentUserId
   });
@@ -431,13 +462,22 @@ function AppContent() {
   const { data: correctionLogs = [] } = useQuery<StockCorrectionLog[]>({
     queryKey: ['correctionLogs'],
     queryFn: async () => {
+      const local = await getOfflineRecord<StockCorrectionLog[]>('correctionLogs').catch(() => []);
       try {
         const fresh = await api.stockCorrections.list();
-        await putOfflineRecord('correctionLogs', fresh);
-        return fresh;
+        const queued = await getOfflineQueue().catch(() => []);
+        const pendingLogs: StockCorrectionLog[] = queued.flatMap(task => {
+          if (task.type === 'STOCK_CORRECTION') return [task.payload as StockCorrectionLog];
+          if (task.type === 'GOODS_RECEIPT' && (task.payload as any)?.correction) return [(task.payload as any).correction as StockCorrectionLog];
+          return [];
+        });
+        const byId = new Map<string, StockCorrectionLog>();
+        [...fresh, ...local, ...pendingLogs].forEach(log => byId.set(log.id, log));
+        const reconciled = Array.from(byId.values()).sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
+        await putOfflineRecord('correctionLogs', reconciled);
+        return reconciled;
       } catch (error) {
-        const cached = await getOfflineRecord<StockCorrectionLog[]>('correctionLogs');
-        if (cached) return cached;
+        if (local) return local;
         throw error;
       }
     },

@@ -1037,41 +1037,64 @@ router.post('/ai/cashier/interpret', requireAuth(), async (req, res) => {
 
 
 // POST /api/ai/cashier/live-token — issue a short-lived, single-use Gemini Live credential.
-router.post('/ai/cashier/live-token', requireAuth(), async (_req, res) => {
+router.post('/ai/cashier/live-token', requireAuth(), async (req, res) => {
   const key = process.env.GEMINI_API_KEY;
   if (!key) {
     return res.status(503).json({ error: 'Gemini API не настроен на сервере. Проверьте GEMINI_API_KEY.' });
   }
   try {
-    // Ephemeral auth tokens for the constrained Live WebSocket endpoint are v1alpha-only.
-    // Keep this client separate so the rest of RetailOS Gemini requests stay on their existing API version.
-    const liveAi = new GoogleGenAI({
-      apiKey: key,
-      httpOptions: { apiVersion: 'v1alpha' },
-    });
-    const now = Date.now();
-    const token = await liveAi.authTokens.create({
-      config: {
-        uses: 1,
-        expireTime: new Date(now + 30 * 60 * 1000).toISOString(),
-        newSessionExpireTime: new Date(now + 60 * 1000).toISOString(),
-        liveConnectConstraints: {
-          model: 'models/gemini-3.8-live',
-          config: {
-            responseModalities: ['AUDIO'],
-            inputAudioTranscription: {},
-            outputAudioTranscription: {},
-            sessionResumption: {},
+  const liveModels = ['gemini-live-1', 'gemini-4-live'];
+  const excludedModels = Array.isArray(req.body?.excludeModels)
+    ? req.body.excludeModels.filter((model: unknown): model is string => typeof model === 'string')
+    : [];
+  const modelsToTry = liveModels.filter(model => !excludedModels.includes(model));
+  const failures: string[] = [];
+  if (modelsToTry.length === 0) {
+    return res.status(503).json({ error: 'Все доступные модели Gemini Live уже проверены и недоступны.' });
+  }
+  // Current Gemini Live ephemeral tokens for BidiGenerateContent use v1beta.
+  const liveAi = new GoogleGenAI({
+    apiKey: key,
+    httpOptions: { apiVersion: 'v1beta' },
+  });
+
+  for (const model of modelsToTry) {
+    try {
+      const now = Date.now();
+      const token = await liveAi.authTokens.create({
+        config: {
+          uses: 1,
+          expireTime: new Date(now + 30 * 60 * 1000).toISOString(),
+          newSessionExpireTime: new Date(now + 60 * 1000).toISOString(),
+          liveConnectConstraints: {
+            model,
+            config: {
+              responseModalities: ['AUDIO'],
+              inputAudioTranscription: {},
+              outputAudioTranscription: {},
+              sessionResumption: {},
+            },
           },
         },
-      },
-    });
-    if (!token?.name) throw new Error('Gemini did not return an ephemeral Live token');
-    res.setHeader('Cache-Control', 'no-store, private');
-    return res.json({ token: token.name, model: 'gemini-3.8-live' });
+      });
+      if (!token?.name) throw new Error('Gemini did not return an ephemeral Live token');
+      console.info(`[AI Cashier] Gemini Live token issued for ${model}`);
+      res.setHeader('Cache-Control', 'no-store, private');
+      return res.json({ token: token.name, model });
+    } catch (error: any) {
+      const detail = error?.message || String(error);
+      failures.push(`${model}: ${detail}`);
+      console.warn(`[AI Cashier] Live model unavailable; trying next model. ${model}: ${detail}`);
+    }
+  }
+
+  console.error('[AI Cashier] All Gemini Live models failed:', failures);
+  return res.status(502).json({
+    error: 'Не удалось получить доступ ни к одной доступной модели Gemini Live. Проверьте доступ Live API для GEMINI_API_KEY.',
+  });
   } catch (error: any) {
-    console.error('[AI Cashier] Gemini Live token creation failed:', error?.message || 'Unknown error');
-    return res.status(502).json({ error: 'Не удалось создать временный доступ к Gemini Live. Проверьте доступность Live API для ключа.' });
+    console.error('[AI Cashier] Gemini Live token route failed:', error?.message || 'Unknown error');
+    return res.status(502).json({ error: 'Не удалось подключиться к Gemini Live API.' });
   }
 });
 export default router;

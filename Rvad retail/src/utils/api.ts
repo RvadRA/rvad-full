@@ -376,14 +376,15 @@ export const api = {
   },
 
   ai: {
-    async createGeminiLiveToken(): Promise<{ token: string; model: string }> {
+    async createGeminiLiveToken(excludeModels: string[] = []): Promise<{ token: string; model: string }> {
       const controller = new AbortController();
       const timeout = window.setTimeout(() => controller.abort(), 15000);
       let response: Response;
       try {
         response = await fetch('/api/ai/cashier/live-token', {
           method: 'POST',
-          headers: jwtToken ? { Authorization: `Bearer ${jwtToken}` } : {},
+          headers: { ...(jwtToken ? { Authorization: `Bearer ${jwtToken}` } : {}), 'Content-Type': 'application/json' },
+          body: JSON.stringify({ excludeModels }),
           cache: 'no-store',
           signal: controller.signal,
         });

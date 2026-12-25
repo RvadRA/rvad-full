@@ -3,6 +3,7 @@ import { db } from '../db/connection';
 import { securityAuditLogs } from '../db/schema';
 import { requireAuth } from '../middleware/requireAuth';
 import { UserRole } from '../../src/types';
+import { desc } from 'drizzle-orm';
 
 const router = Router();
 

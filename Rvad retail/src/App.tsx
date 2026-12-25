@@ -1147,7 +1147,8 @@ function AppContent() {
       await Promise.all([putOfflineRecord('sales', nextSales), putOfflineRecord('products', nextProducts)]);
       queryClient.setQueryData(['sales'], nextSales);
       queryClient.setQueryData(['products'], nextProducts);
-      await createAndSyncOfflineTask('SALE_TRANSACTION', sale, timestamp);
+      const synced = await createAndSyncOfflineTask('SALE_TRANSACTION', sale, timestamp);
+      return synced;
     } else {
       const correction: StockCorrectionLog = {
         id: `corr-${typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`}`,
@@ -1167,12 +1168,11 @@ function AppContent() {
       await Promise.all([putOfflineRecord('products', nextProducts), putOfflineRecord('correctionLogs', nextLogs)]);
       queryClient.setQueryData(['products'], nextProducts);
       queryClient.setQueryData(['correctionLogs'], nextLogs);
-      await createAndSyncOfflineTask('STOCK_CORRECTION', correction, timestamp);
+      // A failed/queued sync must not trigger a server refetch that overwrites the
+      // durable local inventory count with the previous server value.
+      const synced = await createAndSyncOfflineTask('STOCK_CORRECTION', correction, timestamp);
+      return synced;
     }
-
-    queryClient.invalidateQueries({ queryKey: ['products'] });
-    queryClient.invalidateQueries({ queryKey: ['correctionLogs'] });
-    queryClient.invalidateQueries({ queryKey: ['auditLogs'] });
   };
 
   const makeLocalId = (prefix: string) => `${prefix}-${typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`}`;

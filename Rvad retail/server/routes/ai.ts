@@ -1058,9 +1058,9 @@ router.post('/ai/cashier/live-token', requireAuth(), async (req, res) => {
       log('NO_MODELS_LEFT', { excludedModels });
       return res.status(503).json({ requestId, stage: 'MODEL_SELECTION', code: 'NO_MODELS_LEFT', error: 'Все модели уже проверены.', diagnostics: failures });
     }
-    const liveAi = new GoogleGenAI({ apiKey: key, httpOptions: { apiVersion: 'v1beta' } });
+    const liveAi = new GoogleGenAI({ apiKey: key, httpOptions: { apiVersion: 'v1alpha' } });
     for (const model of modelsToTry) {
-      log('TOKEN_CREATE_STARTED', { model, apiVersion: 'v1beta' });
+      log('TOKEN_CREATE_STARTED', { model, apiVersion: 'v1alpha' });
       try {
         const now = Date.now();
         const token = await liveAi.authTokens.create({
@@ -1069,7 +1069,7 @@ router.post('/ai/cashier/live-token', requireAuth(), async (req, res) => {
             expireTime: new Date(now + 30 * 60 * 1000).toISOString(),
             newSessionExpireTime: new Date(now + 60 * 1000).toISOString(),
             liveConnectConstraints: {
-              model,
+              model: `models/${model}`,
               config: {
                 responseModalities: ['AUDIO' as any],
                 inputAudioTranscription: {},

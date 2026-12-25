@@ -126,7 +126,7 @@ export default function AdminPanel({
           </h3>
 
           <div className="space-y-3.5 max-h-[380px] overflow-y-auto pr-1">
-            {auditLogs.map((log) => (
+            {auditLogs.length === 0 ? <p className="text-xs text-slate-400 py-4">Записей аудита пока нет.</p> : auditLogs.map((log) => (
               <div key={log.id} className="p-3 bg-slate-50 border rounded-xl space-y-1.5 text-xs text-slate-600">
                 <div className="flex justify-between items-start">
                   <span className="font-bold text-slate-900">{log.action}</span>
@@ -143,7 +143,7 @@ export default function AdminPanel({
                 <p className="text-[11px] text-slate-500">{log.details}</p>
                 <div className="flex justify-between text-[10px] text-slate-400 font-mono">
                   <span>Пользователь: [{log.role}] {log.user}</span>
-                  <span>{new Date(log.timestamp).toLocaleTimeString('ru-RU')}</span>
+                  <span>{new Date(log.timestamp).toLocaleString('ru-RU')}</span>
                 </div>
               </div>
             ))}

@@ -3,12 +3,13 @@ import { db } from '../db/connection';
 import { securityAuditLogs } from '../db/schema';
 import { requireAuth } from '../middleware/requireAuth';
 import { UserRole } from '../../src/types';
+import { desc } from 'drizzle-orm';
 
 const router = Router();
 
 router.get('/', requireAuth([UserRole.OWNER, UserRole.ADMIN]), async (req, res) => {
   try {
-    const list = await db.select().from(securityAuditLogs);
+    const list = await db.select().from(securityAuditLogs).orderBy(desc(securityAuditLogs.timestamp)).limit(500);
     // Map userName back to user for frontend compatibility
     const mappedList = list.map(log => ({
       id: log.id,

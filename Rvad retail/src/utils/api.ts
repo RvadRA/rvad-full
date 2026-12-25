@@ -377,11 +377,22 @@ export const api = {
 
   ai: {
     async createGeminiLiveToken(): Promise<{ token: string; model: string }> {
-      const response = await fetch('/api/ai/cashier/live-token', {
-        method: 'POST',
-        headers: jwtToken ? { Authorization: `Bearer ${jwtToken}` } : {},
-        cache: 'no-store',
-      });
+      const controller = new AbortController();
+      const timeout = window.setTimeout(() => controller.abort(), 15000);
+      let response: Response;
+      try {
+        response = await fetch('/api/ai/cashier/live-token', {
+          method: 'POST',
+          headers: jwtToken ? { Authorization: `Bearer ${jwtToken}` } : {},
+          cache: 'no-store',
+          signal: controller.signal,
+        });
+      } catch (error: any) {
+        if (error?.name === 'AbortError') throw new Error('Сервер не выдал доступ к Gemini за 15 секунд. Проверьте сервер и интернет.');
+        throw error;
+      } finally {
+        window.clearTimeout(timeout);
+      }
       if (response.status === 401) {
         apiTokenManager.setToken(null);
         window.dispatchEvent(new Event('api-unauthorized'));

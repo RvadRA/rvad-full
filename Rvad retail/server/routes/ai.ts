@@ -1,9 +1,12 @@
 import express, { Router } from 'express';
+import dotenv from 'dotenv';
 import { GoogleGenAI } from "@google/genai";
 import * as XLSX from "xlsx";
 import { requireAuth } from '../middleware/requireAuth';
 
 const router = Router();
+
+dotenv.config();
 
 // Initialize Gemini client
 let ai: GoogleGenAI | null = null;

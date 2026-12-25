@@ -1056,7 +1056,7 @@ router.post('/ai/cashier/live-token', requireAuth(), async (_req, res) => {
         expireTime: new Date(now + 30 * 60 * 1000).toISOString(),
         newSessionExpireTime: new Date(now + 60 * 1000).toISOString(),
         liveConnectConstraints: {
-          model: 'models/gemini-3.8-live',
+          model: 'gemini-3.8-live',
           config: {
             responseModalities: ['AUDIO'],
             inputAudioTranscription: {},

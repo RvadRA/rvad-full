@@ -889,7 +889,7 @@ export default function POS({ products, customers, sales, isOnline, onAddTransac
           }
           return next;
         });
-        const spoken = rejected ? 'Часть товаров не добавлена: проверьте остатки.' : result.message;
+        const spoken = result.message;
         setAiCashierStatus(spoken);
         soundEngine.speak(spoken);
         return;

@@ -870,17 +870,17 @@ export default function POS({ products, customers, sales, isOnline, onAddTransac
           soundEngine.speak('Не удалось проверить товар. Повторите команду.');
           return;
         }
-        let rejected = false;
+        const hasInsufficientStock = requested.some(item => {
+          const currentQuantity = cart.find(row => row.product.id === item.product!.id)?.quantity || 0;
+          return currentQuantity + item.quantity > availableSaleUnits(item.product!);
+        });
         setCart(prev => {
           const next = [...prev];
           for (const item of requested) {
             const product = item.product!;
             const existingIndex = next.findIndex(row => row.product.id === product.id);
             const currentQuantity = existingIndex >= 0 ? next[existingIndex].quantity : 0;
-            if (currentQuantity + item.quantity > availableSaleUnits(product)) {
-              rejected = true;
-              continue;
-            }
+            if (currentQuantity + item.quantity > availableSaleUnits(product)) continue;
             if (existingIndex >= 0) {
               next[existingIndex] = { ...next[existingIndex], quantity: currentQuantity + item.quantity };
             } else {
@@ -889,7 +889,7 @@ export default function POS({ products, customers, sales, isOnline, onAddTransac
           }
           return next;
         });
-        const spoken = result.message;
+        const spoken = hasInsufficientStock ? 'Часть товаров не добавлена: проверьте остатки.' : result.message;
         setAiCashierStatus(spoken);
         soundEngine.speak(spoken);
         return;

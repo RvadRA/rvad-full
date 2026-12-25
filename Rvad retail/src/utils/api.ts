@@ -400,7 +400,11 @@ export const api = {
       }
       if (!response.ok) {
         const data = await response.json().catch(() => ({}));
-        throw new ApiError(data?.error || 'Не удалось подключить Gemini Live.', response.status);
+        const details = Array.isArray(data?.diagnostics)
+          ? data.diagnostics.map((item: any) => `${item.model || item.stage}: HTTP ${item.status || '-'} ${item.code || ''} ${item.message || ''}`.trim()).join(' || ')
+          : '';
+        const message = [data?.error || 'Не удалось подключить Gemini Live.', data?.requestId ? `requestId=${data.requestId}` : '', data?.stage ? `stage=${data.stage}` : '', details].filter(Boolean).join(' | ');
+        throw new ApiError(message, response.status);
       }
       return response.json();
     },

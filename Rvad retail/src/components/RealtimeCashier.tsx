@@ -191,13 +191,13 @@ export default function RealtimeCashier({ open, cashierName, onClose, onCommand 
       };
       channel.onopen = () => setPhase('listening');
       channel.onclose = () => {
-        if (peerRef.current === peer && phase !== 'idle') {
+        if (peerRef.current === peer) {
           setError('Голосовое соединение закрыто.');
           setPhase('error');
         }
       };
       peer.onconnectionstatechange = () => {
-        if (peer.connectionState === 'failed' || peer.connectionState === 'disconnected') {
+        if (peer.connectionState === 'failed') {
           setError('Потеряно соединение. Проверьте интернет и запустите разговор снова.');
           setPhase('error');
           cleanup();

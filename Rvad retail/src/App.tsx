@@ -1614,6 +1614,19 @@ function AppContent() {
     void handleTriggerSync(false);
   }, [isOnline, syncQueue.length, isSyncing]);
 
+  // A transient timeout can happen even while the health check still reports online.
+  // Retry unresolved tasks periodically; the server endpoint is idempotent and only
+  // acknowledged RESOLVED tasks are removed from IndexedDB.
+  useEffect(() => {
+    if (!isOnline || !currentUserId) return;
+    const retryTimer = window.setInterval(() => {
+      if (isSyncing || !syncQueue.some(task => task.status !== 'CONFLICT')) return;
+      autoSyncAttemptedRef.current = false;
+      void handleTriggerSync(false);
+    }, 15000);
+    return () => window.clearInterval(retryTimer);
+  }, [isOnline, currentUserId, syncQueue, isSyncing]);
+
   const handleRestoreOfflineBackups = async () => {
     if (!isOnline) {
       setTelegramToast({ message: 'Для восстановления резервных копий необходимо подключение к серверу.', type: 'OFFLINE' });

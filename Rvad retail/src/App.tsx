@@ -1042,31 +1042,39 @@ function AppContent() {
   const handleUpdateProduct = async (updatedProduct: Product) => {
     const current = queryClient.getQueryData<Product[]>(['products']) || products;
     const next = current.map(item => item.id === updatedProduct.id ? updatedProduct : item);
+    const { stock: _cachedStock, ...profileFields } = updatedProduct;
+    const timestamp = new Date().toISOString();
+
+    // The durable retry task is written before any network request. This prevents
+    // an app close/network drop from losing an edit between local save and enqueue.
+    const task = await createOfflineSyncTask('PRODUCT_UPDATE', profileFields, timestamp);
     await putOfflineRecord('products', next);
     queryClient.setQueryData(['products'], next);
+
     if (isOnline) {
       try {
-        // Stock is managed by sales/receipt/correction transactions. A cached product
-        // profile edit must never overwrite a newer server stock balance.
-        const { stock: _cachedStock, ...profileFields } = updatedProduct;
         await api.products.update(updatedProduct.id, profileFields);
+        await removeOfflineTask(task.id);
+        setSyncQueue(previous => previous.filter(item => item.id !== task.id));
         queryClient.invalidateQueries({ queryKey: ['products'] });
         queryClient.invalidateQueries({ queryKey: ['auditLogs'] });
+        setSyncLogs(prev => [...prev, `[СИНХРОНИЗИРОВАНО] Товар «${updatedProduct.name}» сохранён в PostgreSQL.`]);
         return;
       } catch (error: any) {
-        if (error?.status && error.status < 500 && error.status !== 401) {
-          await putOfflineRecord('products', current);
-          queryClient.setQueryData(['products'], current);
-          throw error;
-        }
-        // A 401 means the server session needs re-authentication. Keep the edit locally
-        // and enqueue it; never roll back a completed user edit because a token expired.
-        // A connected network does not guarantee API reachability; retain the edit locally.
-        console.warn('Product update deferred to offline sync:', error);
+        // Keep the local edit and queue entry; never roll back a completed user edit.
+        const stored = await getOfflineQueue().catch(() => []);
+        const attempts = (stored.find(item => item.id === task.id)?.attempts || 0) + 1;
+        const status = error?.status && error.status < 500 && error.status !== 401 ? 'CONFLICT' : 'PENDING';
+        const queuedTask = { ...task, status, attempts, lastError: String(error?.message || error) } as const;
+        await updateOfflineTask(queuedTask);
+        setSyncQueue(previous => previous.map(item => item.id === task.id ? queuedTask : item));
+        console.warn('Product update retained in durable sync queue:', error);
+        setSyncLogs(prev => [...prev, `[ОЖИДАЕТ СИНХРОНИЗАЦИИ] Товар «${updatedProduct.name}» сохранён локально. Причина: ${String(error?.message || error)}`]);
+        return;
       }
     }
-    await createProductSyncTask('PRODUCT_UPDATE', updatedProduct);
-    setSyncLogs(prev => [...prev, `[ОФЛАЙН] Изменения товара «${updatedProduct.name}» сохранены на устройстве и ожидают синхронизации.`]);
+
+    setSyncLogs(prev => [...prev, `[ОФЛАЙН] Товар «${updatedProduct.name}» сохранён локально и ожидает синхронизации.`]);
   };
 
   const handleCorrectStock = async (

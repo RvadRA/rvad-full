@@ -796,19 +796,27 @@ COMMIT;`;
     return matchesSearch && matchesCat && matchesLowStock;
   });
 
-  const handleUpdateProductSubmit = (e: React.FormEvent) => {
+  const handleUpdateProductSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedEditProduct) return;
-    
-    if (!editName || !editBarcode) {
+    if (!editName.trim() || !editBarcode.trim()) {
       alert('Пожалуйста, укажите название и штрих-код!');
       return;
     }
-
+    const saleUnitQuantity = Number(editSaleUnitQuantity);
+    if (!Number.isSafeInteger(saleUnitQuantity) || saleUnitQuantity <= 0) {
+      alert('Количество базовых единиц в единице продажи должно быть целым числом больше нуля.');
+      return;
+    }
+    const packageCount = editPackageCount.trim() ? Number(editPackageCount) : null;
+    if (editPackageName.trim() && (!Number.isSafeInteger(packageCount) || (packageCount ?? 0) <= 0)) {
+      alert('Укажите количество единиц продажи во внешней упаковке.');
+      return;
+    }
     const updated: Product = {
       ...selectedEditProduct,
-      name: editName,
-      barcode: editBarcode,
+      name: editName.trim(),
+      barcode: editBarcode.trim(),
       sku: editSku,
       category: editCategory,
       imageUrl: editImageUrl || undefined,
@@ -817,28 +825,40 @@ COMMIT;`;
       priceWholesale: Number(editPriceWholesale) || Math.round((Number(editPriceBuy) || 0) * 1.25),
       minStock: Number(editMinStock) || 0,
       unit: editUnit,
-      saleUnit: editUnit,
-      saleUnitQuantity: 1,
+      saleUnit: editSaleUnit || editUnit,
+      saleUnitQuantity,
+      purchasePackageName: editPackageName.trim() || null,
+      purchasePackageSaleUnitCount: editPackageName.trim() ? packageCount : null,
+      purchasePackagePrice: editPackageName.trim() && editPackagePrice.trim() ? Number(editPackagePrice) : null,
       supplierId: editSupplierId || undefined,
       responsibleEmployeeId: editResponsibleEmployeeId || undefined,
       isPromo: editIsPromo,
       promoLabel: editIsPromo ? editPromoLabel : null,
       originalPriceSell: editIsPromo && editOriginalPriceSell ? Number(editOriginalPriceSell) : null
     };
-
-    onUpdateProduct(updated);
-    setSelectedEditProduct(null);
+    try {
+      await onUpdateProduct(updated);
+      setSelectedEditProduct(null);
+    } catch (error: any) {
+      alert(error?.message || 'Не удалось сохранить изменения товара. Проверьте соединение и повторите попытку.');
+    }
   };
 
-  const handleCorrectStockSubmit = (e: React.FormEvent) => {
+  const handleCorrectStockSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!correctProductId) return;
-    onCorrectStock(correctProductId, correctionQty, correctionType, correctionNotes);
-    
-    // reset states
-    setCorrectProductId('');
-    setCorrectionQty(0);
-    setCorrectionNotes('');
+    if (!Number.isSafeInteger(correctionQty) || correctionQty < 0) {
+      alert('Остаток должен быть целым числом не меньше нуля.');
+      return;
+    }
+    try {
+      await onCorrectStock(correctProductId, correctionQty, correctionType, correctionNotes);
+      setCorrectProductId('');
+      setCorrectionQty(0);
+      setCorrectionNotes('');
+    } catch (error: any) {
+      alert(error?.message || 'Не удалось сохранить ревизию. Данные не должны теряться — проверьте очередь синхронизации.');
+    }
   };
 
   const getAdaptiveStyles = (cols: number) => {
@@ -1484,6 +1504,11 @@ COMMIT;`;
                               setEditPriceWholesale(String(p.priceWholesale || Math.round(p.priceBuy * 1.25)));
                               setEditMinStock(String(p.minStock));
                               setEditUnit(p.unit);
+                              setEditSaleUnit(p.saleUnit || p.unit);
+                              setEditSaleUnitQuantity(String(p.saleUnitQuantity || 1));
+                              setEditPackageName(p.purchasePackageName || '');
+                              setEditPackageCount(p.purchasePackageSaleUnitCount == null ? '' : String(p.purchasePackageSaleUnitCount));
+                              setEditPackagePrice(p.purchasePackagePrice == null ? '' : String(p.purchasePackagePrice));
                               setEditSupplierId(p.supplierId || '');
                               setEditResponsibleEmployeeId(p.responsibleEmployeeId || '');
                             }}
@@ -1506,6 +1531,11 @@ COMMIT;`;
                               setEditPriceWholesale(String(p.priceWholesale || Math.round(p.priceBuy * 1.25)));
                               setEditMinStock(String(p.minStock));
                               setEditUnit(p.unit);
+                              setEditSaleUnit(p.saleUnit || p.unit);
+                              setEditSaleUnitQuantity(String(p.saleUnitQuantity || 1));
+                              setEditPackageName(p.purchasePackageName || '');
+                              setEditPackageCount(p.purchasePackageSaleUnitCount == null ? '' : String(p.purchasePackageSaleUnitCount));
+                              setEditPackagePrice(p.purchasePackagePrice == null ? '' : String(p.purchasePackagePrice));
                               setEditSupplierId(p.supplierId || '');
                               setEditResponsibleEmployeeId(p.responsibleEmployeeId || '');
                             }}
@@ -1621,6 +1651,11 @@ COMMIT;`;
                           setEditPriceWholesale(String(p.priceWholesale || Math.round(p.priceBuy * 1.25)));
                           setEditMinStock(String(p.minStock));
                           setEditUnit(p.unit);
+                              setEditSaleUnit(p.saleUnit || p.unit);
+                              setEditSaleUnitQuantity(String(p.saleUnitQuantity || 1));
+                              setEditPackageName(p.purchasePackageName || '');
+                              setEditPackageCount(p.purchasePackageSaleUnitCount == null ? '' : String(p.purchasePackageSaleUnitCount));
+                              setEditPackagePrice(p.purchasePackagePrice == null ? '' : String(p.purchasePackagePrice));
                           setEditSupplierId(p.supplierId || '');
                           setEditResponsibleEmployeeId(p.responsibleEmployeeId || '');
                         }}
@@ -1643,6 +1678,11 @@ COMMIT;`;
                           setEditPriceWholesale(String(p.priceWholesale || Math.round(p.priceBuy * 1.25)));
                           setEditMinStock(String(p.minStock));
                           setEditUnit(p.unit);
+                              setEditSaleUnit(p.saleUnit || p.unit);
+                              setEditSaleUnitQuantity(String(p.saleUnitQuantity || 1));
+                              setEditPackageName(p.purchasePackageName || '');
+                              setEditPackageCount(p.purchasePackageSaleUnitCount == null ? '' : String(p.purchasePackageSaleUnitCount));
+                              setEditPackagePrice(p.purchasePackagePrice == null ? '' : String(p.purchasePackagePrice));
                           setEditSupplierId(p.supplierId || '');
                           setEditResponsibleEmployeeId(p.responsibleEmployeeId || '');
                         }}

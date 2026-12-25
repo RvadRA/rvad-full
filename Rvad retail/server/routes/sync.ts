@@ -252,27 +252,37 @@ router.post('/session/sync', requireAuth(), async (req, res) => {
 
             } else if (task.type === 'STOCK_CORRECTION') {
               const corr = task.payload;
-              if (!corr?.id || !corr.productId || !Number.isSafeInteger(corr.oldStock) || !Number.isSafeInteger(corr.newStock) || corr.newStock < 0) {
+              if (!corr?.id || !corr.productId || !Number.isSafeInteger(corr.newStock) || corr.newStock < 0) {
                 throw new Error('INVALID_STOCK_CORRECTION_PAYLOAD');
               }
+
+              // Inventory count is an absolute, authoritative quantity, not a delta.
+              // Lock the product row and record the actual server-side previous stock.
+              // The device's oldStock can legitimately be stale after offline work or
+              // another device's receipt/sale, so it must not reject a valid count.
+              const lockedProducts = await tx.select().from(products)
+                .where(eq(products.id, corr.productId))
+                .for('update');
+              if (lockedProducts.length === 0) throw new Error('PRODUCT_NOT_FOUND');
+
               const claimed = await tx.insert(stockCorrectionLogs).values({
                 ...corr,
-                timestamp: new Date(corr.timestamp),
+                oldStock: lockedProducts[0].stock,
+                timestamp: corr.timestamp ? new Date(corr.timestamp) : new Date(),
               }).onConflictDoNothing({ target: stockCorrectionLogs.id }).returning({ id: stockCorrectionLogs.id });
               if (claimed.length === 0) {
                 await tx.update(syncTasks).set({ status: 'RESOLVED' }).where(eq(syncTasks.id, taskId));
                 return { taskId, status: 'RESOLVED', duplicate: true };
               }
+
               const updated = await tx.update(products)
                 .set({ stock: corr.newStock })
-                .where(sql`${products.id} = ${corr.productId} AND ${products.stock} = ${corr.oldStock}`)
+                .where(eq(products.id, corr.productId))
                 .returning({ id: products.id, name: products.name });
-              if (updated.length === 0) {
-                const current = await tx.select({ stock: products.stock }).from(products).where(eq(products.id, corr.productId));
-                if (current.length === 0) throw new Error('PRODUCT_NOT_FOUND');
-                throw new Error('CONFLICT_STOCK_CHANGED');
-              }
-              await tx.update(stockCorrectionLogs).set({ productName: updated[0].name }).where(eq(stockCorrectionLogs.id, corr.id));
+              if (updated.length === 0) throw new Error('PRODUCT_NOT_FOUND');
+              await tx.update(stockCorrectionLogs)
+                .set({ productName: updated[0].name })
+                .where(eq(stockCorrectionLogs.id, corr.id));
               await tx.update(syncTasks).set({ status: 'RESOLVED' }).where(eq(syncTasks.id, taskId));
               return { taskId, status: 'RESOLVED', duplicate: false };
 
@@ -483,6 +493,11 @@ router.post('/session/sync', requireAuth(), async (req, res) => {
                 priceWholesale: product.priceWholesale ?? null,
                 minStock: product.minStock,
                 unit: product.unit,
+                saleUnit: product.saleUnit || product.unit,
+                saleUnitQuantity: product.saleUnitQuantity || 1,
+                purchasePackageName: product.purchasePackageName || null,
+                purchasePackageSaleUnitCount: product.purchasePackageName ? (product.purchasePackageSaleUnitCount ?? null) : null,
+                purchasePackagePrice: product.purchasePackageName ? (product.purchasePackagePrice ?? null) : null,
                 supplierId: product.supplierId || null,
                 responsibleEmployeeId: product.responsibleEmployeeId ?? null,
                 originalPriceSell: product.originalPriceSell ?? null,

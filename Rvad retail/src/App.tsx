@@ -250,6 +250,10 @@ function AppContent() {
 
   const queryClient = useQueryClient();
   const [jwtToken, setJwtToken] = useState<string | null>(() => apiTokenManager.getToken());
+  const [authRequired, setAuthRequired] = useState<boolean>(() => !!currentUserId && !apiTokenManager.getToken());
+  const [reauthPin, setReauthPin] = useState('');
+  const [reauthError, setReauthError] = useState('');
+  const [reauthBusy, setReauthBusy] = useState(false);
   const [authenticatingEmployee, setAuthenticatingEmployee] = useState<Employee | null>(null);
   const [enteredPin, setEnteredPin] = useState('');
   const [pinError, setPinError] = useState('');
@@ -490,7 +494,7 @@ function AppContent() {
   });
 
   const currentUser = employees.find(e => e.id === currentUserId)
-    || (serverStatus !== 'online' && cachedSessionEmployee?.id === currentUserId ? cachedSessionEmployee : null);
+    || (cachedSessionEmployee?.id === currentUserId ? cachedSessionEmployee : null);
   const currentRole = currentUser?.role || UserRole.CASHIER;
   const currentName = currentUser?.name || 'Гость';
   const roleDisplay = currentRole === UserRole.OWNER ? 'Владелец' : currentRole === UserRole.ADMIN ? 'Администратор' : currentRole === UserRole.WAREHOUSE ? 'Кладовщик' : 'Кассир';
@@ -507,6 +511,9 @@ function AppContent() {
       // Keep the locally restored employee session when the server token expires.
       // Offline work remains available; server-only actions wait for reconnection.
       setJwtToken(null);
+      setAuthRequired(true);
+      setReauthPin('');
+      setReauthError('Сервер отклонил сессию. Введите PIN-код, чтобы продолжить синхронизацию.');
     };
     window.addEventListener('api-unauthorized', handleUnauthorized);
     return () => window.removeEventListener('api-unauthorized', handleUnauthorized);
@@ -515,7 +522,7 @@ function AppContent() {
   // Sync active session state to server so Telegram Bot can calculate metrics in real-time
   useEffect(() => {
     const syncSessionState = async () => {
-      if (!currentUserId) return;
+      if (!currentUserId || !jwtToken) return;
       try {
         const activeUser = employees.find(e => e.id === currentUserId);
         const activeCashierName = activeUser ? activeUser.name : 'Айбек';
@@ -531,6 +538,11 @@ function AppContent() {
           })
         });
 
+        if (response.status === 401) {
+          apiTokenManager.setToken(null);
+          window.dispatchEvent(new Event('api-unauthorized'));
+          return;
+        }
         const data = await response.json();
         if (data.ok) {
           // Invalidate CRM/debt data if bot updated them on backend
@@ -1057,11 +1069,12 @@ function AppContent() {
         queryClient.invalidateQueries({ queryKey: ['auditLogs'] });
         return product;
       } catch (error: any) {
-        if (error?.status && error.status < 500) {
+        if (error?.status && error.status < 500 && error.status !== 401) {
           await putOfflineRecord('products', current);
           queryClient.setQueryData(['products'], current);
           throw error;
         }
+        // A 401 requires re-authentication; keep the completed form data and queue it.
         // Keep the user's completed form data durable even if the device reports online
         // while the API itself is unreachable. The server will validate it on retry.
         console.warn('Product create deferred to offline sync:', error);
@@ -1087,11 +1100,13 @@ function AppContent() {
         queryClient.invalidateQueries({ queryKey: ['auditLogs'] });
         return;
       } catch (error: any) {
-        if (error?.status && error.status < 500) {
+        if (error?.status && error.status < 500 && error.status !== 401) {
           await putOfflineRecord('products', current);
           queryClient.setQueryData(['products'], current);
           throw error;
         }
+        // A 401 means the server session needs re-authentication. Keep the edit locally
+        // and enqueue it; never roll back a completed user edit because a token expired.
         // A connected network does not guarantee API reachability; retain the edit locally.
         console.warn('Product update deferred to offline sync:', error);
       }
@@ -1147,7 +1162,8 @@ function AppContent() {
       await Promise.all([putOfflineRecord('sales', nextSales), putOfflineRecord('products', nextProducts)]);
       queryClient.setQueryData(['sales'], nextSales);
       queryClient.setQueryData(['products'], nextProducts);
-      await createAndSyncOfflineTask('SALE_TRANSACTION', sale, timestamp);
+      const synced = await createAndSyncOfflineTask('SALE_TRANSACTION', sale, timestamp);
+      return synced;
     } else {
       const correction: StockCorrectionLog = {
         id: `corr-${typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`}`,
@@ -1167,12 +1183,11 @@ function AppContent() {
       await Promise.all([putOfflineRecord('products', nextProducts), putOfflineRecord('correctionLogs', nextLogs)]);
       queryClient.setQueryData(['products'], nextProducts);
       queryClient.setQueryData(['correctionLogs'], nextLogs);
-      await createAndSyncOfflineTask('STOCK_CORRECTION', correction, timestamp);
+      // A failed/queued sync must not trigger a server refetch that overwrites the
+      // durable local inventory count with the previous server value.
+      const synced = await createAndSyncOfflineTask('STOCK_CORRECTION', correction, timestamp);
+      return synced;
     }
-
-    queryClient.invalidateQueries({ queryKey: ['products'] });
-    queryClient.invalidateQueries({ queryKey: ['correctionLogs'] });
-    queryClient.invalidateQueries({ queryKey: ['auditLogs'] });
   };
 
   const makeLocalId = (prefix: string) => `${prefix}-${typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`}`;
@@ -1701,10 +1716,36 @@ function AppContent() {
     }
   };
 
+  const handleReauthenticate = async () => {
+    if (!currentUserId || reauthPin.length !== 4 || reauthBusy) return;
+    setReauthBusy(true);
+    setReauthError('');
+    try {
+      const result = await api.auth.login(reauthPin, currentUserId);
+      apiTokenManager.setToken(result.token);
+      setJwtToken(result.token);
+      setCachedSessionEmployee(result.employee);
+      localStorage.setItem('retail_current_employee', JSON.stringify(result.employee));
+      await putOfflineRecord('retail_current_employee', result.employee);
+      setAuthRequired(false);
+      setReauthPin('');
+      setReauthError('');
+      autoSyncAttemptedRef.current = false;
+      queryClient.invalidateQueries();
+    } catch (error: any) {
+      setReauthError(error?.message || 'Не удалось восстановить авторизацию. Проверьте PIN и соединение.');
+      setReauthPin('');
+    } finally {
+      setReauthBusy(false);
+    }
+  };
+
   const handleLogout = async () => {
     await api.auth.logout();
     setCurrentUserId(null);
     setJwtToken(null);
+    setAuthRequired(false);
+    setReauthPin('');
     setAuthenticatingEmployee(null);
     setEnteredPin('');
     setPinError('');
@@ -1981,6 +2022,18 @@ function AppContent() {
 
   return (
     <div className={`min-h-screen bg-[#0F1115] font-sans text-slate-200 flex flex-col antialiased selection:bg-blue-600 selection:text-white pb-10 theme-${currentTheme}`}>
+
+      {authRequired && (
+        <div className="fixed top-20 right-4 z-[100] w-[calc(100%-2rem)] max-w-sm">
+          <form onSubmit={(event) => { event.preventDefault(); void handleReauthenticate(); }} className="w-full max-w-sm rounded-2xl border border-amber-500/30 bg-[#171A22] p-6 shadow-2xl">
+            <h2 className="text-lg font-black text-white">Требуется повторная авторизация</h2>
+            <p className="mt-2 text-sm text-slate-400">Локальная работа и сохранённые операции доступны. Введите PIN, чтобы возобновить синхронизацию с сервером.</p>
+            <input autoFocus type="password" inputMode="numeric" pattern="[0-9]{4}" maxLength={4} value={reauthPin} onChange={event => setReauthPin(event.target.value.replace(/\D/g, '').slice(0, 4))} className="mt-4 w-full rounded-xl border border-slate-700 bg-[#0F1115] px-4 py-3 text-center text-xl tracking-[0.5em] text-white outline-none focus:border-sky-500" placeholder="••••" aria-label="PIN-код" />
+            {reauthError && <p className="mt-3 text-xs text-amber-300">{reauthError}</p>}
+            <button type="submit" disabled={reauthPin.length !== 4 || reauthBusy} className="mt-4 w-full rounded-xl bg-sky-600 px-4 py-3 font-bold text-white disabled:opacity-50">{reauthBusy ? 'Проверяем…' : 'Войти и продолжить синхронизацию'}</button>
+          </form>
+        </div>
+      )}
 
       {/* 1. TOP NAV BAR */}
       <header className="sticky top-0 z-40 bg-[#0A0C10] text-slate-200 shadow-xl px-4 py-3 border-b border-slate-800/80">

@@ -376,6 +376,25 @@ export const api = {
   },
 
   ai: {
+    async createRealtimeCashierSession(sdpOffer: string): Promise<string> {
+      const headers = new Headers({ 'Content-Type': 'application/sdp' });
+      if (jwtToken) headers.set('Authorization', `Bearer ${jwtToken}`);
+      const response = await fetch('/api/ai/cashier/realtime', {
+        method: 'POST',
+        headers,
+        body: sdpOffer,
+        cache: 'no-store',
+      });
+      if (response.status === 401) {
+        apiTokenManager.setToken(null);
+        window.dispatchEvent(new Event('api-unauthorized'));
+      }
+      if (!response.ok) {
+        const data = await response.json().catch(() => ({}));
+        throw new ApiError(data?.error || 'Не удалось подключить AI-кассира.', response.status);
+      }
+      return response.text();
+    },
     interpretCashierCommand(input: {
       transcript: string;
       products: Array<Pick<Product, 'id' | 'name' | 'barcode' | 'sku' | 'unit' | 'saleUnit' | 'stock' | 'priceSell' | 'priceWholesale'>>;

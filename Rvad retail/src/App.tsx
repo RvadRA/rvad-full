@@ -1067,7 +1067,7 @@ function AppContent() {
         const stored = await getOfflineQueue().catch(() => []);
         const attempts = (stored.find(item => item.id === task.id)?.attempts || 0) + 1;
         const status = error?.status && error.status < 500 && error.status !== 401 ? 'CONFLICT' : 'PENDING';
-        const queuedTask = { ...task, createdAt: task.timestamp, status, attempts, lastError: String(error?.message || error) };
+        const queuedTask = { ...task, createdAt: task.timestamp, status: status as 'PENDING' | 'CONFLICT', attempts, lastError: String(error?.message || error) };
         await updateOfflineTask(queuedTask);
         setSyncQueue(previous => previous.map(item => item.id === task.id ? queuedTask : item));
         console.warn('Product update retained in durable sync queue:', error);

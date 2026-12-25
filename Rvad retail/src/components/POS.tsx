@@ -917,7 +917,29 @@ export default function POS({ products, customers, sales, isOnline, onAddTransac
     }
   };
 
+  const aiCashierSessionActiveRef = useRef(false);
+  const aiRecognitionRestartTimerRef = useRef<number | null>(null);
+
+  const stopAiCashierListening = () => {
+    aiCashierSessionActiveRef.current = false;
+    if (aiRecognitionRestartTimerRef.current !== null) {
+      window.clearTimeout(aiRecognitionRestartTimerRef.current);
+      aiRecognitionRestartTimerRef.current = null;
+    }
+    const recognition = speechRecognitionRef.current;
+    speechRecognitionRef.current = null;
+    if (recognition) {
+      try { recognition.stop(); } catch { /* recognition may already have ended */ }
+    }
+    setIsAiListening(false);
+    setAiCashierStatus('Голосовой диалог завершён.');
+  };
+
   const startAiCashierListening = () => {
+    if (aiCashierSessionActiveRef.current) {
+      stopAiCashierListening();
+      return;
+    }
     const SpeechRecognitionCtor = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
     if (!SpeechRecognitionCtor) {
       const message = 'Голосовой ввод не поддерживается этим браузером. Используйте Chrome или Edge.';
@@ -925,41 +947,69 @@ export default function POS({ products, customers, sales, isOnline, onAddTransac
       showToast(message, 'error');
       return;
     }
-    if (speechRecognitionRef.current) {
-      speechRecognitionRef.current.stop();
-      speechRecognitionRef.current = null;
-    }
-    const recognition = new SpeechRecognitionCtor();
-    recognition.lang = 'ru-RU';
-    recognition.continuous = false;
-    recognition.interimResults = false;
-    recognition.maxAlternatives = 1;
-    recognition.onstart = () => {
-      setIsAiListening(true);
-      setAiCashierStatus('Слушаю…');
+
+    aiCashierSessionActiveRef.current = true;
+    const startRecognitionInstance = () => {
+      if (!aiCashierSessionActiveRef.current) return;
+      const recognition = new SpeechRecognitionCtor();
+      recognition.lang = 'ru-RU';
+      recognition.continuous = false;
+      recognition.interimResults = false;
+      recognition.maxAlternatives = 1;
+      recognition.onstart = () => {
+        setIsAiListening(true);
+        setAiCashierStatus('Слушаю…');
+      };
+      recognition.onresult = (event: any) => {
+        const transcript = event.results?.[0]?.[0]?.transcript || '';
+        if (!transcript.trim()) return;
+        setAiCashierStatus(`Вы сказали: «${transcript}»`);
+        void processAiCashierTranscript(transcript);
+      };
+      recognition.onerror = (event: any) => {
+        const fatal = ['not-allowed', 'service-not-allowed', 'audio-capture'].includes(event.error);
+        const message = event.error === 'not-allowed' || event.error === 'service-not-allowed'
+          ? 'Нет доступа к микрофону. Проверьте разрешение браузера.'
+          : event.error === 'audio-capture'
+            ? 'Микрофон недоступен. Проверьте подключение и разрешения.'
+            : event.error === 'network'
+              ? 'Проблема сети распознавания речи. Повторяю подключение…'
+              : event.error === 'no-speech'
+                ? 'Не услышал речь. Продолжаю слушать…'
+                : 'Распознавание прервалось. Продолжаю слушать…';
+        setAiCashierStatus(message);
+        if (fatal) {
+          aiCashierSessionActiveRef.current = false;
+          setIsAiListening(false);
+          showToast(message, 'error');
+        }
+      };
+      recognition.onend = () => {
+        if (speechRecognitionRef.current === recognition) speechRecognitionRef.current = null;
+        if (!aiCashierSessionActiveRef.current) {
+          setIsAiListening(false);
+          return;
+        }
+        aiRecognitionRestartTimerRef.current = window.setTimeout(() => {
+          aiRecognitionRestartTimerRef.current = null;
+          startRecognitionInstance();
+        }, 450);
+      };
+      speechRecognitionRef.current = recognition;
+      try {
+        recognition.start();
+      } catch {
+        if (speechRecognitionRef.current === recognition) speechRecognitionRef.current = null;
+        if (aiCashierSessionActiveRef.current) {
+          aiRecognitionRestartTimerRef.current = window.setTimeout(() => {
+            aiRecognitionRestartTimerRef.current = null;
+            startRecognitionInstance();
+          }, 800);
+        }
+      }
     };
-    recognition.onresult = (event: any) => {
-      const transcript = event.results?.[0]?.[0]?.transcript || '';
-      setAiCashierStatus(transcript ? `Вы сказали: «${transcript}»` : 'Не удалось распознать речь.');
-      void processAiCashierTranscript(transcript);
-    };
-    recognition.onerror = (event: any) => {
-      const message = event.error === 'not-allowed'
-        ? 'Разрешите доступ к микрофону в браузере.'
-        : 'Не удалось распознать речь. Попробуйте ещё раз.';
-      setAiCashierStatus(message);
-    };
-    recognition.onend = () => {
-      setIsAiListening(false);
-      speechRecognitionRef.current = null;
-    };
-    speechRecognitionRef.current = recognition;
-    try {
-      recognition.start();
-    } catch {
-      setIsAiListening(false);
-      setAiCashierStatus('Не удалось запустить микрофон. Попробуйте ещё раз.');
-    }
+    setAiCashierStatus('Запускаю голосовой диалог…');
+    startRecognitionInstance();
   };
 
   // Camera scanning is handled in real-time by the BarcodeScanner modal
@@ -1161,15 +1211,14 @@ export default function POS({ products, customers, sales, isOnline, onAddTransac
 
             <button
               onClick={startAiCashierListening}
-              disabled={isAiListening}
               className={`p-1.5 rounded-xl border flex items-center justify-center gap-1.5 font-bold font-mono transition active:scale-95 cursor-pointer ${isAiListening
                 ? 'bg-red-950/40 border-red-500/40 text-red-300'
                 : 'bg-cyan-950/30 border-cyan-500/30 text-cyan-300 hover:bg-cyan-950/50'
               }`}
-              title="Голосовой AI-кассир: говорить по-русски"
+              title={isAiListening ? "Завершить голосовой диалог" : "Начать голосовой диалог"}
             >
               {isAiListening ? <MicOff className="w-3.5 h-3.5 animate-pulse" /> : <Mic className="w-3.5 h-3.5" />}
-              <span className="text-[10px] uppercase tracking-wider">{isAiListening ? 'Слушаю' : 'AI-кассир'}</span>
+              <span className="text-[10px] uppercase tracking-wider">{isAiListening ? 'Завершить' : 'AI-кассир'}</span>
             </button>
 
             {/* Voice POS Assistant Toggle */}

@@ -62,6 +62,12 @@ export default function RealtimeCashier({ open, cashierName, onClose, onCommand 
   const [error, setError] = useState('');
   const [lastTranscript, setLastTranscript] = useState('');
   const [assistantText, setAssistantText] = useState('');
+  const [diagnosticLogs, setDiagnosticLogs] = useState<string[]>([]);
+  const addDiagnostic = (stage: string, detail = '') => {
+    const line = `[${new Date().toLocaleTimeString()}] ${stage}${detail ? ` — ${detail}` : ''}`;
+    console.info('[RetailOS Gemini Live]', line);
+    setDiagnosticLogs(current => [...current, line].slice(-30));
+  };
   const [minimized, setMinimized] = useState(false);
   const socketRef = useRef<WebSocket | null>(null);
   const microphoneRef = useRef<MediaStream | null>(null);
@@ -150,6 +156,7 @@ export default function RealtimeCashier({ open, cashierName, onClose, onCommand 
   };
 
   const failConnection = (message: string) => {
+    addDiagnostic('CONNECTION_FAILED', message);
     cleanup();
     if (!mountedRef.current) return;
     setError(message);
@@ -158,6 +165,7 @@ export default function RealtimeCashier({ open, cashierName, onClose, onCommand 
 
   const handleMessage = async (message: any) => {
     if (message.setupComplete) {
+      addDiagnostic('SETUP_COMPLETE', 'Gemini принял конфигурацию; сессия готова');
       clearSetupTimeout();
       sessionReadyRef.current = true;
       if (!greetingSentRef.current) {
@@ -220,7 +228,8 @@ export default function RealtimeCashier({ open, cashierName, onClose, onCommand 
       failConnection('Gemini завершает текущую сессию. Запустите разговор снова.');
     }
     if (message.error) {
-      failConnection(message.error.message || 'Ошибка Gemini Live API.');
+      addDiagnostic('SERVER_ERROR', JSON.stringify(message.error).slice(0, 1000));
+      failConnection(message.error.message || JSON.stringify(message.error));
     }
   };
 
@@ -231,19 +240,25 @@ export default function RealtimeCashier({ open, cashierName, onClose, onCommand 
     setAssistantText('');
     setLastTranscript('');
     setPhase('connecting');
+    setDiagnosticLogs([]);
+    addDiagnostic('START', 'Запуск голосовой сессии');
     try {
       if (!navigator.mediaDevices?.getUserMedia || !window.WebSocket || !window.AudioContext) {
         throw new Error('Браузер не поддерживает потоковое аудио. Обновите Chrome.');
       }
+      addDiagnostic('MIC_REQUESTED', 'Запрашиваю доступ к микрофону');
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true }
       });
       microphoneRef.current = stream;
+      addDiagnostic('MIC_GRANTED', 'Доступ к микрофону получен');
+      addDiagnostic('TOKEN_REQUEST', `Запрашиваю ephemeral token; исключены: ${excludeModels.join(', ') || 'нет'}`);
       const [credentials, inputContext, outputContext] = await Promise.all([
         api.ai.createGeminiLiveToken(excludeModels),
         Promise.resolve(new AudioContext()),
         Promise.resolve(new AudioContext({ sampleRate: OUTPUT_RATE }))
       ]);
+      addDiagnostic('TOKEN_RECEIVED', `requestId=${credentials.requestId || 'unknown'}, model=${credentials.model}`);
       if (!SUPPORTED_LIVE_MODELS.has(credentials.model)) throw new Error('Сервер вернул неподдерживаемую модель Gemini Live.');
       inputContextRef.current = inputContext;
       outputContextRef.current = outputContext;
@@ -252,10 +267,12 @@ export default function RealtimeCashier({ open, cashierName, onClose, onCommand 
       const token = encodeURIComponent(credentials.token);
       // Gemini Live BidiGenerateContent ephemeral tokens use the v1beta constrained WebSocket endpoint.
       const url = `wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContentConstrained?access_token=${token}`;
+      addDiagnostic('WEBSOCKET_CONNECTING', `model=${credentials.model}, api=v1beta`);
       const socket = new WebSocket(url);
       socketRef.current = socket;
       socket.onopen = () => {
         if (socketRef.current !== socket) return;
+        addDiagnostic('WEBSOCKET_OPEN', 'Соединение установлено; отправляю setup');
         socket.send(JSON.stringify({
           setup: {
             model: `models/${credentials.model}`,
@@ -309,9 +326,11 @@ export default function RealtimeCashier({ open, cashierName, onClose, onCommand 
         }
       };
       socket.onerror = () => {
-        if (mountedRef.current) failConnection('Не удалось установить соединение с Gemini Live. Проверьте доступность API и сеть.');
+        addDiagnostic('WEBSOCKET_ERROR', 'Браузер сообщил WebSocket error; подробности могут быть в сетевой вкладке браузера');
+        if (mountedRef.current) failConnection('WebSocket error. Смотрите диагностику ниже и логи Render.');
       };
       socket.onclose = (event) => {
+        addDiagnostic('WEBSOCKET_CLOSED', `code=${event.code}; reason=${event.reason || '(пусто)'}; clean=${event.wasClean}`);
         if (socketRef.current !== socket) return;
         socketRef.current = null;
         if (mountedRef.current) {
@@ -336,6 +355,7 @@ export default function RealtimeCashier({ open, cashierName, onClose, onCommand 
       processor.connect(mutedGain);
       mutedGain.connect(inputContext.destination);
     } catch (startError: any) {
+      addDiagnostic('START_EXCEPTION', `${startError?.name || 'Error'}: ${startError?.message || String(startError)}`);
       cleanup();
       const message = startError?.name === 'NotAllowedError'
         ? 'Нет доступа к микрофону. Разрешите его в настройках браузера.'
@@ -395,6 +415,7 @@ export default function RealtimeCashier({ open, cashierName, onClose, onCommand 
         <div className="mb-2 flex items-center gap-2 text-sm font-semibold"><span className={`h-2 w-2 rounded-full ${statusColor}`} />{phaseLabels[phase]}</div>
         <p className="mb-4 min-h-5 text-xs text-slate-400" aria-live="polite">{error || (phase === 'idle' ? 'Нажмите кнопку, чтобы начать разговор.' : 'Говорите естественно — Gemini остаётся на связи.')}</p>
         {lastTranscript && <div className="mb-3 w-full rounded-xl border border-slate-700/70 bg-slate-900/70 p-3 text-left"><div className="mb-1 text-[10px] font-bold uppercase tracking-wider text-slate-500">Вы сказали</div><p className="text-xs text-slate-200">{lastTranscript}</p></div>}
+        {diagnosticLogs.length > 0 && <div className="mb-3 w-full rounded-xl border border-amber-500/30 bg-slate-950/90 p-3 text-left"><div className="mb-2 text-[10px] font-bold uppercase tracking-wider text-amber-300">Диагностика подключения</div><div className="max-h-36 overflow-y-auto space-y-1 font-mono text-[10px] leading-relaxed text-slate-300">{diagnosticLogs.map((line, index) => <div key={index} className="break-words">{line}</div>)}</div></div>}
         {assistantText && <div className="mb-4 w-full rounded-xl border border-cyan-500/20 bg-cyan-950/20 p-3 text-left"><div className="mb-1 text-[10px] font-bold uppercase tracking-wider text-cyan-400">Gemini</div><p className="text-xs text-slate-200">{assistantText}</p></div>}
         <div className="flex w-full gap-3">
           {phase === 'idle' || phase === 'error'

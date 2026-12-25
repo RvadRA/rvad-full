@@ -306,41 +306,34 @@ function AppContent() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // While any local operation is awaiting server acknowledgement, cached records
+  // remain authoritative on this device. A server snapshot taken before replay
+  // must never overwrite optimistic local state during a reload/refetch.
+  const loadServerRecord = async <T,>(key: string, fetcher: () => Promise<T>): Promise<T> => {
+    const cached = await getOfflineRecord<T>(key).catch(() => undefined);
+    const queued = await getOfflineQueue().catch(() => []);
+    if (cached !== undefined && queued.length > 0) return cached;
+    try {
+      const fresh = await fetcher();
+      await putOfflineRecord(key, fresh);
+      return fresh;
+    } catch (error) {
+      if (cached !== undefined) return cached;
+      throw error;
+    }
+  };
+
   // React Query server-state definitions
   const { data: products = [] } = useQuery<Product[]>({
     queryKey: ['products'],
-    queryFn: async () => {
-      // Hydrate the POS from IndexedDB first. A slow/unreachable API must not
-      // delay the product catalog on an offline app restart.
-      const cached = await getOfflineRecord<Product[]>('products').catch(() => undefined);
-      if (cached) {
-        void api.products.list().then(async fresh => {
-          await putOfflineRecord('products', fresh);
-          queryClient.setQueryData(['products'], fresh);
-        }).catch(() => {
-          // Keep the durable local catalog available while the server is offline.
-        });
-        return cached;
-      }
-      const fresh = await api.products.list();
-      await putOfflineRecord('products', fresh);
-      return fresh;
-    },
+    queryFn: () => loadServerRecord<Product[]>('products', () => api.products.list()),
     enabled: !!currentUserId
   });
 
   const { data: categories = [] } = useQuery<Category[]>({
     queryKey: ['categories'],
     queryFn: async () => {
-      try {
-        const fresh = await api.categories.list();
-        await putOfflineRecord('categories', fresh);
-        return fresh;
-      } catch (error) {
-        const cached = await getOfflineRecord<Category[]>('categories');
-        if (cached) return cached;
-        throw error;
-      }
+      return loadServerRecord<Category[]>('categories', () => api.categories.list());
     },
     enabled: !!currentUserId
   });
@@ -348,15 +341,7 @@ function AppContent() {
   const { data: expenses = [] } = useQuery<BusinessExpense[]>({
     queryKey: ['expenses'],
     queryFn: async () => {
-      try {
-        const fresh = await api.expenses.list();
-        await putOfflineRecord('expenses', fresh);
-        return fresh;
-      } catch (error) {
-        const cached = await getOfflineRecord<BusinessExpense[]>('expenses');
-        if (cached) return cached;
-        throw error;
-      }
+      return loadServerRecord<BusinessExpense[]>('expenses', () => api.expenses.list());
     },
     enabled: !!currentUserId
   });
@@ -364,15 +349,7 @@ function AppContent() {
   const { data: customers = [] } = useQuery<Customer[]>({
     queryKey: ['customers'],
     queryFn: async () => {
-      try {
-        const fresh = await api.customers.list();
-        await putOfflineRecord('customers', fresh);
-        return fresh;
-      } catch (error) {
-        const cached = await getOfflineRecord<Customer[]>('customers');
-        if (cached) return cached;
-        throw error;
-      }
+      return loadServerRecord<Customer[]>('customers', () => api.customers.list());
     },
     enabled: !!currentUserId,
     refetchInterval: 2000
@@ -381,15 +358,7 @@ function AppContent() {
   const { data: suppliers = [] } = useQuery<Supplier[]>({
     queryKey: ['suppliers'],
     queryFn: async () => {
-      try {
-        const fresh = await api.suppliers.list();
-        await putOfflineRecord('suppliers', fresh);
-        return fresh;
-      } catch (error) {
-        const cached = await getOfflineRecord<Supplier[]>('suppliers');
-        if (cached) return cached;
-        throw error;
-      }
+      return loadServerRecord<Supplier[]>('suppliers', () => api.suppliers.list());
     },
     enabled: !!currentUserId
   });
@@ -397,15 +366,7 @@ function AppContent() {
   const { data: sales = [] } = useQuery<SaleTransaction[]>({
     queryKey: ['sales'],
     queryFn: async () => {
-      try {
-        const fresh = await api.sales.list();
-        await putOfflineRecord('sales', fresh);
-        return fresh;
-      } catch (error) {
-        const cached = await getOfflineRecord<SaleTransaction[]>('sales');
-        if (cached) return cached;
-        throw error;
-      }
+      return loadServerRecord<SaleTransaction[]>('sales', () => api.sales.list());
     },
     enabled: !!currentUserId,
     refetchInterval: 2000
@@ -414,15 +375,7 @@ function AppContent() {
   const { data: debtPayments = [] } = useQuery<DebtPayment[]>({
     queryKey: ['debtPayments'],
     queryFn: async () => {
-      try {
-        const fresh = await api.debtPayments.list();
-        await putOfflineRecord('debtPayments', fresh);
-        return fresh;
-      } catch (error) {
-        const cached = await getOfflineRecord<DebtPayment[]>('debtPayments');
-        if (cached) return cached;
-        throw error;
-      }
+      return loadServerRecord<DebtPayment[]>('debtPayments', () => api.debtPayments.list());
     },
     enabled: !!currentUserId,
     refetchInterval: 2000
@@ -431,15 +384,7 @@ function AppContent() {
   const { data: correctionLogs = [] } = useQuery<StockCorrectionLog[]>({
     queryKey: ['correctionLogs'],
     queryFn: async () => {
-      try {
-        const fresh = await api.stockCorrections.list();
-        await putOfflineRecord('correctionLogs', fresh);
-        return fresh;
-      } catch (error) {
-        const cached = await getOfflineRecord<StockCorrectionLog[]>('correctionLogs');
-        if (cached) return cached;
-        throw error;
-      }
+      return loadServerRecord<StockCorrectionLog[]>('correctionLogs', () => api.stockCorrections.list());
     },
     enabled: !!currentUserId
   });

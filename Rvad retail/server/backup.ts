@@ -33,14 +33,24 @@ async function createExcelExport(filePath: string): Promise<void> {
     // Table names come from information_schema; quote identifiers safely.
     const identifier = '"' + table_name.replace(/"/g, '""') + '"';
     const result = await pool.query(`SELECT * FROM public.${identifier}`);
-    const rows = result.rows.map(row => Object.fromEntries(
-      Object.entries(row).map(([key, value]) => [
-        key,
-        value instanceof Date ? value.toISOString()
-          : value !== null && typeof value === 'object' ? JSON.stringify(value)
-          : value
-      ])
-    ));
+    // Excel cells are limited to 32,767 characters. Split long values into
+    // continuation columns so the human-readable export never truncates data.
+    const rows = result.rows.map(row => {
+      const output: Record<string, unknown> = {};
+      for (const [key, rawValue] of Object.entries(row)) {
+        const value = rawValue instanceof Date ? rawValue.toISOString()
+          : rawValue !== null && typeof rawValue === 'object' ? JSON.stringify(rawValue)
+          : rawValue;
+        if (typeof value === 'string' && value.length > 32767) {
+          for (let offset = 0, part = 1; offset < value.length; offset += 32767, part++) {
+            output[part === 1 ? key : `${key} [part ${part}]`] = value.slice(offset, offset + 32767);
+          }
+        } else {
+          output[key] = value;
+        }
+      }
+      return output;
+    });
     const sheet = XLSX.utils.json_to_sheet(rows.length ? rows : [{ info: 'Нет записей' }]);
     // Excel sheet names are limited to 31 characters and cannot contain these characters.
     const baseName = table_name.replace(/[\\/?*:[\]]/g, '_').slice(0, 31) || 'Data';

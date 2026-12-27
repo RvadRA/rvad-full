@@ -10,6 +10,7 @@ import BarcodeScanner from './BarcodeScanner';
 import html2canvas from 'html2canvas';
 import jsPDF from 'jspdf';
 import JsBarcode from 'jsbarcode';
+import { QRCodeSVG } from 'qrcode.react';
 import { api } from '../utils/api';
 
 const CleanBarcode = ({ value, s }: { value: string, s: any }) => {
@@ -146,7 +147,7 @@ export default function Inventory({
     return localStorage.getItem('prestige_print_store_name') || 'Магазин "1000 Мелочей"';
   });
   const [printCopies, setPrintCopies] = useState<number>(24);
-  const [printType, setPrintType] = useState<'label' | 'shelf_standard' | 'shelf_colored' | 'label_tiny'>('shelf_standard');
+  const [printType, setPrintType] = useState<'label' | 'shelf_standard' | 'shelf_colored' | 'label_tiny' | 'compact' | 'premium' | 'mini' | 'book' | 'modern' | 'rvad_modern_pro' | 'premium_promo'>('shelf_standard');
   const [showPrintBarcode, setShowPrintBarcode] = useState(true);
   const [showPrintWholesale, setShowPrintWholesale] = useState(true);
   const [showPrintSku, setShowPrintSku] = useState(true);
@@ -154,6 +155,13 @@ export default function Inventory({
   const [isGeneratingPdf, setIsGeneratingPdf] = useState(false);
   const [printDestination, setPrintDestination] = useState<'paper' | 'pdf'>('pdf');
   const [printColumns, setPrintColumns] = useState<number>(4);
+  type PrinterProfile = 'a4' | 'thermal-small' | 'thermal-large';
+  const [printerProfile, setPrinterProfile] = useState<PrinterProfile>(() => {
+    const saved = localStorage.getItem('rvad_price_printer_profile');
+    return saved === 'thermal-small' || saved === 'thermal-large' || saved === 'a4' ? saved : 'a4';
+  });
+  const [labelWidthMm, setLabelWidthMm] = useState<number>(() => Number(localStorage.getItem('rvad_price_label_width')) || 50);
+  const [labelHeightMm, setLabelHeightMm] = useState<number>(() => Number(localStorage.getItem('rvad_price_label_height')) || 30);
   const [showPdfInstructions, setShowPdfInstructions] = useState(false);
 
   // Correction modal state
@@ -1142,77 +1150,46 @@ COMMIT;`;
     if (!container) return;
     setIsGeneratingPdf(true);
     try {
-      // Create high-resolution snapshot for clear barcode scanning
-      const canvas = await html2canvas(container, {
-        scale: 2,
-        useCORS: true,
-        allowTaint: true,
-        backgroundColor: '#ffffff',
-        logging: false,
-        onclone: (clonedDoc) => {
-          const clonedArea = clonedDoc.getElementById('printable-sheets-area');
-          if (clonedArea) {
-            // Remove border radius and shadows for clean PDF export
-            clonedArea.style.borderRadius = '0px';
-            clonedArea.style.border = 'none';
-            clonedArea.style.boxShadow = 'none';
-            clonedArea.style.margin = '0';
-          }
-
-          const styles = clonedDoc.querySelectorAll('style');
-          styles.forEach((styleTag) => {
-            if (styleTag.textContent) {
-              styleTag.textContent = replaceOklchInString(styleTag.textContent);
-            }
-          });
-
-          const allElements = clonedDoc.querySelectorAll('*');
-          allElements.forEach((el) => {
-            const htmlEl = el as any;
-            if (htmlEl.style && htmlEl.style.cssText) {
-              htmlEl.style.cssText = replaceOklchInString(htmlEl.style.cssText);
-            }
-            if (htmlEl.style && htmlEl.style.color && (htmlEl.style.color.includes('oklch') || htmlEl.style.color.includes('oklab'))) {
-              htmlEl.style.color = replaceOklchInString(htmlEl.style.color);
-            }
-            const fill = el.getAttribute('fill');
-            if (fill && (fill.includes('oklch') || fill.includes('oklab'))) {
-              el.setAttribute('fill', replaceOklchInString(fill));
-            }
-            const stroke = el.getAttribute('stroke');
-            if (stroke && (stroke.includes('oklch') || stroke.includes('oklab'))) {
-              el.setAttribute('stroke', replaceOklchInString(stroke));
-            }
-          });
-        },
-      });
-      const imgData = canvas.toDataURL('image/png');
-      const pdf = new jsPDF('p', 'mm', 'a4');
-      const pdfWidth = pdf.internal.pageSize.getWidth();
-      const pdfHeight = pdf.internal.pageSize.getHeight();
-      
-      const imgWidth = pdfWidth;
-      const imgHeight = (canvas.height * imgWidth) / canvas.width;
-      let heightLeft = imgHeight;
-      let position = 0;
-
-      // Draw standard A4 pages seamlessly
-      pdf.addImage(imgData, 'PNG', 0, position, imgWidth, imgHeight);
-      heightLeft -= pdfHeight;
-
-      while (heightLeft >= 0) {
-        position = heightLeft - imgHeight;
-        pdf.addPage();
-        pdf.addImage(imgData, 'PNG', 0, position, imgWidth, imgHeight);
-        heightLeft -= pdfHeight;
+      const tagElements = Array.from(container.querySelectorAll<HTMLElement>('[data-price-tag]'));
+      if (tagElements.length === 0) throw new Error('Нет ценников для экспорта.');
+      const images: { data: string; width: number; height: number }[] = [];
+      for (const element of tagElements) {
+        const canvas = await html2canvas(element, {
+          scale: 3, useCORS: true, backgroundColor: '#ffffff', logging: false,
+          onclone: (clonedDoc) => clonedDoc.querySelectorAll('style').forEach(styleTag => {
+            if (styleTag.textContent) styleTag.textContent = replaceOklchInString(styleTag.textContent);
+          })
+        });
+        images.push({ data: canvas.toDataURL('image/png'), width: canvas.width, height: canvas.height });
       }
-
-      const cleanName = (selectedEditProduct?.name || 'product').replace(/[^a-zA-Z0-9а-яА-ЯёЁ_\-\s]/g, '');
-      pdf.save(`Cenniki_1000Melochey_${cleanName}.pdf`);
+      if (printerProfile !== 'a4') {
+        const width = Math.max(20, labelWidthMm), height = Math.max(15, labelHeightMm);
+        const orientation = width > height ? 'landscape' : 'portrait';
+        const pdf = new jsPDF({ orientation, unit: 'mm', format: [width, height], compress: true });
+        images.forEach((img, index) => {
+          if (index > 0) pdf.addPage([width, height], orientation);
+          pdf.addImage(img.data, 'PNG', 0, 0, width, height, undefined, 'FAST');
+        });
+        pdf.save('Cenniki_thermal_' + images.length + '_labels.pdf');
+      } else {
+        const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4', compress: true });
+        const pageWidth = 210, pageHeight = 297, margin = 10, gap = 4;
+        const columns = Math.max(1, Math.min(5, printColumns));
+        const cellWidth = (pageWidth - margin * 2 - gap * (columns - 1)) / columns;
+        const cellHeight = cellWidth * 0.75;
+        const rows = Math.max(1, Math.floor((pageHeight - margin * 2 + gap) / (cellHeight + gap)));
+        const perPage = columns * rows;
+        images.forEach((img, index) => {
+          if (index > 0 && index % perPage === 0) pdf.addPage('a4', 'portrait');
+          const indexOnPage = index % perPage;
+          const col = indexOnPage % columns, row = Math.floor(indexOnPage / columns);
+          pdf.addImage(img.data, 'PNG', margin + col * (cellWidth + gap), margin + row * (cellHeight + gap), cellWidth, cellHeight, undefined, 'FAST');
+        });
+        pdf.save('Cenniki_A4_' + images.length + '_labels.pdf');
+      }
     } catch (error) {
       console.error('PDF generation error:', error);
-      // Fallback: trigger standard browser printing UI if libraries fail
-      window.print();
+      alert(error instanceof Error ? error.message : 'Не удалось создать PDF. Исходные данные не изменены.');
     } finally {
       setIsGeneratingPdf(false);
     }
@@ -2791,6 +2768,14 @@ COMMIT;`;
                         <option value="shelf_colored">Ценник «АКЦИЯ» (Яркий, жёлто-красный)</option>
                         <option value="label">Продуктовая наклейка со штрихкодом</option>
                         <option value="label_tiny">Крошечный стикер со штрихкодом (Для узкой ленты)</option>
+                        <option disabled>──────── Новые дизайны ────────</option>
+                        <option value="compact">Компактный ценник</option>
+                        <option value="premium">Премиум (чёрный / золотой)</option>
+                        <option value="mini">Минималистичный</option>
+                        <option value="book">Книжный (винтажный)</option>
+                        <option value="modern">Современный</option>
+                        <option value="rvad_modern_pro">Фирменный синий — фото, QR и штрихкод</option>
+                        <option value="premium_promo">Premium Promo — фото и крупная цена</option>
                       </select>
                     </div>
 
@@ -2880,10 +2865,10 @@ COMMIT;`;
                             <div className="flex items-center justify-center gap-2">
                               {/* Slit old pricing */}
                               <span className="text-[11px] line-through text-rose-500 font-bold leading-none font-mono">
-                                {Math.round((Number(editPriceSell) || selectedEditProduct.priceSell) * 1.25)} руб.
+                                {Number(editOriginalPriceSell) || Number(selectedEditProduct.originalPriceSell) || (Number(editPriceSell) || selectedEditProduct.priceSell)} руб.
                               </span>
                               <span className="bg-rose-500 text-white rounded text-[8px] font-extrabold px-1 py-0.2 select-none leading-none">
-                                -20%
+                                {editPromoLabel || selectedEditProduct.promoLabel || 'АКЦИЯ'}
                               </span>
                             </div>
 
@@ -2915,9 +2900,20 @@ COMMIT;`;
                             <span className="text-[9.5px] font-black text-slate-950 font-mono block leading-none">{editPriceSell || selectedEditProduct.priceSell} руб.</span>
                           </div>
                         )}
+                        {printType === 'compact' && <div className="border-2 border-slate-800 p-1 text-center"><div className="text-[7px] font-black">ЦЕНА</div><div className="text-[9px] font-bold">{editName || selectedEditProduct.name}</div><div className="text-[22px] font-black">{editPriceSell || selectedEditProduct.priceSell} ₽</div></div>}
+                        {printType === 'premium' && <div className="bg-[#171717] text-[#D8B66A] border-2 border-[#B8944D] p-2 text-center"><div className="text-[7px] tracking-widest">✦ {printStoreName} ✦</div><div className="border-t border-[#B8944D] mt-1 pt-1 text-[9px] font-semibold">{editName || selectedEditProduct.name}</div><div className="text-[22px] font-black">{editPriceSell || selectedEditProduct.priceSell} ₽</div></div>}
+                        {printType === 'mini' && <div className="text-center"><div className="text-[7px] text-slate-500">{editName || selectedEditProduct.name}</div><div className="text-[22px] font-black">{editPriceSell || selectedEditProduct.priceSell} ₽</div></div>}
+                        {printType === 'book' && <div className="border-4 border-double border-[#9A7951] bg-[#F7F0DF] text-[#493923] p-2 text-center"><div className="text-[7px]">❦ {printStoreName} ❦</div><div className="border-y border-[#B59A70] my-1 py-1 text-[9px] font-serif font-bold">{editName || selectedEditProduct.name}</div><div className="text-[22px] font-serif font-black">{editPriceSell || selectedEditProduct.priceSell} ₽</div></div>}
+                        {printType === 'modern' && <div className="border border-slate-300 rounded-xl p-2 text-left"><div className="bg-sky-600 text-white inline-block px-2 py-0.5 text-[7px] font-black">ЦЕНА СЕГОДНЯ</div><div className="text-[9px] font-semibold">{editName || selectedEditProduct.name}</div><div className="text-[22px] font-black text-sky-700">{editPriceSell || selectedEditProduct.priceSell} ₽</div></div>}
                       </div>
 
-                      {/* Barcode section */}
+ 
+                       {printType === 'compact' && <div className="h-full border-2 border-slate-800 p-2 flex flex-col justify-center text-center gap-1"><span className="text-[8px] font-black uppercase">ЦЕНА</span><span className="text-[10px] font-bold">{editName || selectedEditProduct.name}</span><span className="text-[28px] font-black">{editPriceSell || selectedEditProduct.priceSell} ₽</span></div>}
+                       {printType === 'premium' && <div className="h-full bg-[#171717] text-[#D8B66A] border-[3px] border-[#B8944D] p-2 flex flex-col justify-center text-center gap-2"><span className="text-[8px] uppercase tracking-widest">✦ {printStoreName} ✦</span><span className="border-t border-[#B8944D] pt-2 text-[11px] font-semibold">{editName || selectedEditProduct.name}</span><span className="text-[30px] font-black">{editPriceSell || selectedEditProduct.priceSell} ₽</span></div>}
+                       {printType === 'mini' && <div className="h-full flex flex-col justify-center text-center gap-1"><span className="text-[8px]">{editName || selectedEditProduct.name}</span><span className="text-[30px] font-black">{editPriceSell || selectedEditProduct.priceSell} ₽</span></div>}
+                       {printType === 'book' && <div className="h-full border-[4px] border-double border-[#9A7951] bg-[#F7F0DF] text-[#493923] p-2 flex flex-col justify-center text-center gap-2"><span className="text-[8px]">❦ {printStoreName} ❦</span><span className="border-y border-[#B59A70] py-2 text-[11px] font-serif font-bold">{editName || selectedEditProduct.name}</span><span className="text-[28px] font-serif font-black">{editPriceSell || selectedEditProduct.priceSell} ₽</span></div>}
+                       {printType === 'modern' && <div className="h-full border border-slate-300 rounded-xl p-2 flex flex-col justify-center text-left gap-2"><span className="self-start bg-sky-600 text-white rounded px-2 py-1 text-[8px] font-black">ЦЕНА СЕГОДНЯ</span><span className="text-[11px] font-semibold">{editName || selectedEditProduct.name}</span><span className="text-[30px] font-black text-sky-700">{editPriceSell || selectedEditProduct.priceSell} ₽</span></div>}
+                     {/* Barcode section */}
                       {showPrintBarcode && (
                         <div className="border-t border-dashed border-slate-300 pt-1 shrink-0 flex flex-col items-center">
                           <CleanBarcode 
@@ -3346,7 +3342,7 @@ COMMIT;`;
                 print-color-adjust: exact !important;
               }
               @page {
-                size: A4 portrait;
+                size: ${printerProfile === 'a4' ? 'A4 portrait' : labelWidthMm + 'mm ' + labelHeightMm + 'mm'};
                 margin: 0;
               }
               body, html {
@@ -3358,20 +3354,13 @@ COMMIT;`;
                 print-color-adjust: exact !important;
               }
               #printable-sheets-area {
-                width: 210mm !important;
-                min-height: 297mm !important;
-                padding: 0 !important;
-                box-sizing: border-box !important;
-                margin: 0 auto !important;
-                border: none !important;
-                box-shadow: none !important;
-                background: #ffffff !important;
-                overflow: visible !important;
+                width: ${printerProfile === 'a4' ? '210mm' : labelWidthMm + 'mm'} !important;
+                min-height: ${printerProfile === 'a4' ? '297mm' : labelHeightMm + 'mm'} !important;
+                padding: 0 !important; box-sizing: border-box !important; margin: 0 auto !important;
+                border: none !important; box-shadow: none !important; background: #ffffff !important; overflow: visible !important;
               }
-              @page {
-                size: A4 portrait;
-                margin: 0;
-              }
+              .price-tag-item { break-inside: avoid !important; page-break-inside: avoid !important; }
+              ${printerProfile === 'a4' ? '' : '.price-tag-item:not(:last-child) { break-after: page !important; page-break-after: always !important; }'}
               .break-inside-avoid {
                 break-inside: avoid !important;
                 page-break-inside: avoid !important;
@@ -3427,6 +3416,34 @@ COMMIT;`;
               </div>
 
               <div className="flex flex-col gap-1">
+                <span className="text-[9px] text-slate-500 font-mono font-bold uppercase tracking-wider">Тип принтера:</span>
+                <select value={printerProfile} onChange={(e) => {
+                  const value = e.target.value as PrinterProfile;
+                  setPrinterProfile(value); localStorage.setItem('rvad_price_printer_profile', value);
+                }} className="bg-slate-950 border border-slate-800 rounded-xl p-2 text-[11px] text-slate-200 font-bold h-[38px]">
+                  <option value="a4">Обычный принтер A4</option>
+                  <option value="thermal-small">Маленький термопринтер</option>
+                  <option value="thermal-large">Большой термопринтер</option>
+                </select>
+              </div>
+              {printerProfile !== 'a4' && (
+                <div className="grid grid-cols-2 gap-2">
+                  <label className="flex flex-col gap-1 text-[9px] text-slate-400">Ширина, мм
+                    <input type="number" min="20" max="200" value={labelWidthMm} onChange={e => {
+                      const value = Math.max(20, Math.min(200, Number(e.target.value) || 20));
+                      setLabelWidthMm(value); localStorage.setItem('rvad_price_label_width', String(value));
+                    }} className="bg-slate-950 border border-slate-800 rounded-lg p-2 text-white"/>
+                  </label>
+                  <label className="flex flex-col gap-1 text-[9px] text-slate-400">Высота, мм
+                    <input type="number" min="15" max="300" value={labelHeightMm} onChange={e => {
+                      const value = Math.max(15, Math.min(300, Number(e.target.value) || 15));
+                      setLabelHeightMm(value); localStorage.setItem('rvad_price_label_height', String(value));
+                    }} className="bg-slate-950 border border-slate-800 rounded-lg p-2 text-white"/>
+                  </label>
+                </div>
+              )}
+              {printerProfile === 'a4' && (
+              <div className="flex flex-col gap-1">
                 <span className="text-[9px] text-slate-500 font-mono font-bold uppercase tracking-wider">Колонок на листе А4:</span>
                 <select
                   value={printColumns}
@@ -3440,6 +3457,7 @@ COMMIT;`;
                   <option value={5}>5 колонок (мелкие)</option>
                 </select>
               </div>
+              )}
               
               <div className="flex items-end gap-2 pt-2 sm:pt-0">
                 {printDestination === 'pdf' ? (
@@ -3463,13 +3481,15 @@ COMMIT;`;
                         '💾 Скачать PDF'
                       )}
                     </button>
-                    <button
-                      type="button"
-                      onClick={handleDownloadHtml}
-                      className="flex-1 sm:flex-none py-3 px-5 bg-blue-600 hover:bg-blue-500 text-white font-black rounded-xl text-xs transition duration-100 cursor-pointer flex items-center justify-center gap-1.5 active:scale-95 shadow-lg shadow-blue-500/10"
-                    >
-                      🌐 Скачать HTML
-                    </button>
+                    {printerProfile === 'a4' && (
+                      <button
+                        type="button"
+                        onClick={handleDownloadHtml}
+                        className="flex-1 sm:flex-none py-3 px-5 bg-blue-600 hover:bg-blue-500 text-white font-black rounded-xl text-xs transition duration-100 cursor-pointer flex items-center justify-center gap-1.5 active:scale-95 shadow-lg shadow-blue-500/10"
+                      >
+                        🌐 Скачать HTML
+                      </button>
+                    )}
                   </div>
                 ) : (
                   <button
@@ -3523,21 +3543,21 @@ COMMIT;`;
           <div className="w-full overflow-x-auto pb-4">
             <div 
               id="printable-sheets-area" 
-              className="bg-white p-4 rounded-3xl border border-slate-300 shadow-xl overflow-hidden print:p-0 print:m-0 print:border-none print:shadow-none min-h-[297mm] mx-auto print:max-w-none"
-              style={{ width: '210mm', minWidth: '210mm' }}
+              className="bg-white p-4 rounded-3xl border border-slate-300 shadow-xl overflow-hidden print:p-0 print:m-0 print:border-none print:shadow-none mx-auto print:max-w-none"
+              style={{ width: printerProfile === 'a4' ? '210mm' : labelWidthMm + 'mm', minWidth: printerProfile === 'a4' ? '210mm' : labelWidthMm + 'mm', minHeight: printerProfile === 'a4' ? '297mm' : labelHeightMm + 'mm' }}
             >
               <div 
                 className="grid justify-items-center justify-center print:gap-4 print:p-0"
                 style={{
                   display: 'grid',
-                  gridTemplateColumns: `repeat(${printColumns}, minmax(0, 1fr))`,
+                  gridTemplateColumns: printerProfile === 'a4' ? `repeat(${printColumns}, minmax(0, 1fr))` : '1fr',
                   width: '100%',
-                  gap: '4mm',
-                  padding: '10mm'
+                  gap: printerProfile === 'a4' ? '4mm' : '0',
+                  padding: printerProfile === 'a4' ? '10mm' : '0'
                 }}
               >
               {Array.from({ length: printCopies }).map((_, i) => {
-                const s = getAdaptiveStyles(printColumns);
+                const s = getAdaptiveStyles(printerProfile === 'a4' ? printColumns : 1);
                 let barScale = 1;
                 if (printColumns === 1) barScale = 2.4;
                 else if (printColumns === 2) barScale = 1.6;
@@ -3549,8 +3569,12 @@ COMMIT;`;
                 return (
                   <div 
                     key={i} 
-                    className="w-full aspect-[4/3] bg-white text-black break-inside-avoid print:break-inside-avoid"
+                    className="price-tag-item w-full aspect-[4/3] bg-white text-black break-inside-avoid print:break-inside-avoid"
+                    data-price-tag="true"
                     style={{
+                      width: printerProfile === 'a4' ? '100%' : labelWidthMm + 'mm',
+                      height: printerProfile === 'a4' ? 'auto' : labelHeightMm + 'mm',
+                      aspectRatio: printerProfile === 'a4' ? ((printType === 'rvad_modern_pro' || printType === 'premium_promo') ? '2.4 / 1' : '4 / 3') : 'auto',
                       padding: s.padding,
                       border: `${s.borderWidth} solid #000000`,
                       borderRadius: '8px',
@@ -3566,7 +3590,7 @@ COMMIT;`;
                     }}
                   >
                     {/* Top Store Name */}
-                    <div 
+                    {printType !== 'rvad_modern_pro' && <div 
                       className="text-center border-b border-dashed border-slate-300 shrink-0"
                       style={{ 
                         paddingBottom: `${parseInt(s.gapY) / 2}px`,
@@ -3583,10 +3607,59 @@ COMMIT;`;
                       >
                         {printStoreName}
                       </span>
-                    </div>
+                    </div>}
 
                     {/* Body Pricing */}
                     <div className="flex-1 flex flex-col justify-center overflow-hidden">
+                      {printType === 'rvad_modern_pro' && (() => {
+                        return (
+                          <div className="relative h-full w-full overflow-hidden flex items-stretch bg-white" style={{ border: '1px solid #dbeafe', borderRadius: '3mm' }}>
+                            <div aria-hidden="true" className="absolute -top-8 -right-8 h-24 w-24 bg-blue-500" style={{ transform: 'rotate(45deg)' }} />
+                            <div aria-hidden="true" className="absolute top-0 right-0 h-1 w-20 bg-blue-300" style={{ transform: 'rotate(45deg)', transformOrigin: 'right top' }} />
+                            <div className="relative z-10 flex min-w-0 flex-1 flex-col justify-between p-2">
+                              <div className="min-w-0">
+                                <div className="font-extrabold leading-tight text-slate-950 break-words" style={{ fontSize: printerProfile === 'a4' ? '15px' : labelWidthMm >= 70 ? '11px' : '8px' }}>{editName || selectedEditProduct.name}</div>
+                                <div className="mt-1 text-[7px] font-semibold text-slate-500">Арт.: {editSku || selectedEditProduct.sku || '—'}</div>
+                              </div>
+                              <div className="flex min-w-0 items-end justify-between gap-2">
+                                <div className="min-w-0 flex-1">
+                                  <div className="max-w-full overflow-hidden">
+                                    <CleanBarcode value={editBarcode || selectedEditProduct.barcode || '4601234567890'} s={{ barcodeHeight: printerProfile === 'a4' ? '34px' : labelWidthMm >= 70 ? '25px' : '17px', barcodeText: '7px' }} />
+                                  </div>
+                                </div>
+                                <div className="shrink-0 rounded-lg bg-blue-50 px-2 py-2 text-center">
+                                  <div className="whitespace-nowrap font-black leading-none text-slate-950" style={{ fontSize: printerProfile === 'a4' ? '30px' : labelWidthMm >= 70 ? '25px' : '17px' }}>{editPriceSell || selectedEditProduct.priceSell} ₽</div>
+                                </div>
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })()}
+                      {printType === 'premium_promo' && (() => {
+                        const productImage = editImageUrl || selectedEditProduct.imageUrl || '';
+                        const promoText = editPromoLabel || selectedEditProduct.promoLabel || 'АКЦИЯ';
+                        const price = editPriceSell || selectedEditProduct.priceSell;
+                        const originalPrice = Number(editOriginalPriceSell) || Number(selectedEditProduct.originalPriceSell) || 0;
+                        return (
+                          <div className="h-full w-full min-w-0 flex items-stretch gap-2 bg-white p-2" style={{ border: '1px solid #e5e7eb', borderRadius: '3mm' }}>
+                            <div className="flex w-[22%] shrink-0 items-center justify-center">
+                              {productImage ? <img src={productImage} crossOrigin="anonymous" alt="" className="max-h-full max-w-full object-contain" /> : <div className="text-[7px] text-slate-400">Фото нет</div>}
+                            </div>
+                            <div className="flex min-w-0 flex-1 flex-col justify-center">
+                              <div className="font-extrabold leading-tight text-slate-950 break-words" style={{ fontSize: printerProfile === 'a4' ? '15px' : labelWidthMm >= 70 ? '11px' : '8px' }}>{editName || selectedEditProduct.name}</div>
+                              <div className="mt-1 text-[7px] font-semibold text-slate-500">Арт.: {editSku || selectedEditProduct.sku || '—'}</div>
+                              <div className="mt-1 max-w-full overflow-hidden">
+                                <CleanBarcode value={editBarcode || selectedEditProduct.barcode || '4601234567890'} s={{ barcodeHeight: printerProfile === 'a4' ? '34px' : labelWidthMm >= 70 ? '25px' : '17px', barcodeText: '7px' }} />
+                              </div>
+                            </div>
+                            <div className="flex w-[29%] shrink-0 flex-col items-center justify-center border-l-2 border-slate-300 pl-2">
+                              <span className="mb-2 rounded-full bg-red-600 px-2 py-1 text-center text-[8px] font-black text-white">{promoText}</span>
+                              {originalPrice > Number(price) && <span className="text-[8px] font-bold text-slate-500 line-through">{originalPrice} ₽</span>}
+                              <span className="whitespace-nowrap font-black leading-none text-slate-950" style={{ fontSize: printerProfile === 'a4' ? '32px' : labelWidthMm >= 70 ? '27px' : '18px' }}>{price} ₽</span>
+                            </div>
+                          </div>
+                        );
+                      })()}
                       {printType === 'shelf_standard' && (
                         <div className="text-center flex flex-col justify-center h-full">
                           <h4 
@@ -3661,13 +3734,13 @@ COMMIT;`;
                               className="line-through text-rose-500 font-bold font-mono"
                               style={{ fontSize: s.strikeText }}
                             >
-                              {Math.round((Number(editPriceSell) || selectedEditProduct.priceSell) * 1.25)} руб.
+                              {Number(editOriginalPriceSell) || Number(selectedEditProduct.originalPriceSell) || (Number(editPriceSell) || selectedEditProduct.priceSell)} руб.
                             </span>
                             <span 
                               className="bg-rose-500 text-white rounded font-black font-mono leading-none"
                               style={{ fontSize: s.badgeText, padding: '1px 2px' }}
                             >
-                              -20%
+                              {editPromoLabel || selectedEditProduct.promoLabel || 'АКЦИЯ'}
                             </span>
                           </div>
   
@@ -3743,8 +3816,8 @@ COMMIT;`;
                       )}
                     </div>
 
-                    {/* Barcode section */}
-                    {showPrintBarcode && (
+                    {/* Barcode section: the two reference layouts render the barcode inside their own composition. */}
+                    {showPrintBarcode && printType !== 'rvad_modern_pro' && printType !== 'premium_promo' && (
                       <div 
                         className="border-t border-dashed border-slate-300 shrink-0 flex flex-col items-center w-full"
                         style={{ 

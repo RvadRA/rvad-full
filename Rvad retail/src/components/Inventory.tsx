@@ -1172,7 +1172,7 @@ COMMIT;`;
         pdf.save('Cenniki_thermal_' + images.length + '_labels.pdf');
       } else {
         const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4', compress: true });
-        const pageWidth = 210, pageHeight = 297, margin = 8, gap = 3;
+        const pageWidth = 210, pageHeight = 297, margin = 10, gap = 4;
         const columns = Math.max(1, Math.min(5, printColumns));
         const cellWidth = (pageWidth - margin * 2 - gap * (columns - 1)) / columns;
         const cellHeight = cellWidth * 0.75;

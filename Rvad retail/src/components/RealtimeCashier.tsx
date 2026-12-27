@@ -19,7 +19,7 @@ const phaseLabels: Record<VoicePhase, string> = {
   speaking: 'Говорю',
   error: 'Не удалось подключиться',
 };
-const SUPPORTED_LIVE_MODELS = new Set(['gemini-live-1', 'gemini-4-live']);
+const SUPPORTED_LIVE_MODELS = new Set(['gemini-live-1', 'gemini-4-live', 'gemini-3.8-live', 'gemini-3-flash-live']);
 const INPUT_RATE = 16000;
 const OUTPUT_RATE = 24000;
 const CONNECTION_TIMEOUT_MS = 15000;

@@ -989,8 +989,8 @@ router.post('/ai/cashier/interpret', requireAuth(), async (req, res) => {
 Не выполняй оплату/продажу. Очистка корзины требует подтверждения в интерфейсе.
 Верни только JSON: {"status":"ok|clarify|not_found|answer","message":"короткий ответ","actions":[{"type":"add_product|change_quantity|set_quantity|remove_product","productId":"ID","quantity":1},{"type":"select_customer","customerId":"ID"},{"type":"set_payment_method","paymentMethod":"CASH|CARD|DEBT"},{"type":"clear_cart"}]}
 Количество — целое 1..1000.
-Каталог: ${JSON.stringify(products)}
-Покупатели: ${JSON.stringify(customers)}
+Каталог из PostgreSQL: ${JSON.stringify(productCatalog)}
+Покупатели из PostgreSQL: ${JSON.stringify(customerDirectory)}
 Текущий чек: ${JSON.stringify(cart)}
 Итоги текущего чека: ${JSON.stringify(totals)}
 Фраза: ${JSON.stringify(transcript)}`;

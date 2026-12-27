@@ -215,34 +215,15 @@ export default function RealtimeCashier({ open, cashierName, onClose, onCommand,
         if (completedUserText) onConversationLog?.('user', completedUserText);
         if (completedGeminiText) onConversationLog?.('gemini', completedGeminiText);
         outputTranscriptRef.current = '';
-        const transcript = inputTranscriptRef.current.trim();
-        if (transcript && !toolCallReceivedRef.current && !commandInFlightRef.current) {
-          commandInFlightRef.current = true;
-          inputTranscriptRef.current = '';
-          addDiagnostic('POS_FALLBACK_DISPATCH', `Gemini не вызвал инструмент; передаю распознанную фразу в POS (${transcript.slice(0, 160)})`);
-          setPhase('thinking');
-          try {
-            const result = await onCommandRef.current(transcript);
-            addDiagnostic('POS_FALLBACK_RESULT', result.slice(0, 300));
-            // Gemini did not call the tool itself. Feed the authoritative POS result
-            // back into the same Live session and ask Gemini to speak it in its own voice.
-            send({ clientContent: { turns: [{ role: 'user', parts: [{ text: `Результат POS для последнего запроса (это достоверные данные кассы):\\n${result}\\nОтветь кассиру кратко и естественно по-русски, озвучь именно этот результат своим голосом. Не добавляй фактов и не утверждай ничего сверх результата POS.` }] }], turnComplete: true } });
-            setPhase('thinking');
-          } catch (fallbackError: any) {
-            const messageText = fallbackError?.message || 'Не удалось обработать команду в POS.';
-            setAssistantText(messageText);
-            addDiagnostic('POS_FALLBACK_ERROR', messageText.slice(0, 300));
-          } finally {
-            commandInFlightRef.current = false;
-            inputTranscriptRef.current = '';
-            toolCallReceivedRef.current = false;
-            setPhase('listening');
-          }
-        } else {
-          inputTranscriptRef.current = '';
-          toolCallReceivedRef.current = false;
-          setPhase('listening');
+        // Do not send raw speech fragments to POS as a fallback. Gemini must first
+        // decide that the user has completed a meaningful request and call the tool.
+        // This prevents greetings, fillers and partial clauses becoming failed POS commands.
+        if (completedUserText && !toolCallReceivedRef.current) {
+          addDiagnostic('NO_POS_TOOL_CALL', 'Фраза сохранена в истории; POS не вызывался, так как Gemini не запросил инструмент');
         }
+        inputTranscriptRef.current = '';
+        toolCallReceivedRef.current = false;
+        setPhase('listening');
       }
     }
 

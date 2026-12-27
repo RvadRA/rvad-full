@@ -980,6 +980,19 @@ router.post('/ai/cashier/interpret', requireAuth(), async (req, res) => {
     }));
     const cart = (Array.isArray(req.body?.cart) ? req.body.cart : []).slice(0,200).map((row:any)=>({productId:String(row?.productId||''),name:String(row?.name||'').slice(0,160),quantity:Number(row?.quantity)||0,unitPrice:Number(row?.unitPrice)||0,lineTotal:Number(row?.lineTotal)||0}));
     const totals = { subtotal:Number(req.body?.totals?.subtotal)||0, discount:Number(req.body?.totals?.discount)||0, total:Number(req.body?.totals?.total)||0 };
+    // Answer current-receipt questions directly from the live POS payload. Do not ask
+    // Gemini to reconstruct a receipt that the POS has already calculated.
+    const normalizedTranscript = transcript.toLocaleLowerCase('ru-RU').replace(/ё/g, 'е');
+    const asksReceiptContents = /(что|какие|перечисли|назови).{0,45}(в чеке|в корзине|добавлен|добавлены|покупк)|состав.{0,20}(чека|корзин)|что уже добав|мои товары в чеке/.test(normalizedTranscript);
+    const asksReceiptTotal = /(итог|общая сумма|сколько.{0,30}(к оплате|чек|корзин)|сумма.{0,20}(чека|корзин))/.test(normalizedTranscript);
+    if (asksReceiptContents || asksReceiptTotal) {
+      const formatRub = (value: number) => new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 2 }).format(value);
+      const lines = cart.map((row: any, index: number) => `${index + 1}. ${row.name} — ${row.quantity} × ${formatRub(row.unitPrice)} ₽ = ${formatRub(row.lineTotal)} ₽`);
+      const message = cart.length
+        ? `В текущем чеке ${cart.length} ${cart.length === 1 ? 'позиция' : 'позиций'}.\\n${lines.join('\\n')}\\nИтого к оплате: ${formatRub(totals.total)} ₽.`
+        : `Текущая корзина действительно пуста. Итого: ${formatRub(totals.total)} ₽.`;
+      return res.json({ intent: 'answer', message, actions: [], items: [], customerId: null, paymentMethod: null });
+    }
     const prompt = `Ты AI-кассир RetailOS. Определи: это команда изменить чек или обычный вопрос о товарах/текущем чеке?
 Для обычного вопроса отвечай status=answer и actions=[]. Используй только переданные данные каталога и текущего чека. Не выдумывай цену, остаток, количество, скидку или сумму. Если товар неясен — status=clarify и попроси уточнить.
 Поддерживай вопросы: цена товара и цена за N штук; общая сумма чека; список товаров и количества в чеке; количество конкретного товара; остаток на складе; предварительная стоимость нескольких единиц; гипотетическая сумма после добавления N (не изменяя чек); сравнение цен похожих товаров.

@@ -2897,6 +2897,11 @@ COMMIT;`;
                             <span className="text-[9.5px] font-black text-slate-950 font-mono block leading-none">{editPriceSell || selectedEditProduct.priceSell} руб.</span>
                           </div>
                         )}
+                        {printType === 'compact' && <div className="border-2 border-slate-800 p-1 text-center"><div className="text-[7px] font-black">ЦЕНА</div><div className="text-[9px] font-bold">{editName || selectedEditProduct.name}</div><div className="text-[22px] font-black">{editPriceSell || selectedEditProduct.priceSell} ₽</div></div>}
+                        {printType === 'premium' && <div className="bg-[#171717] text-[#D8B66A] border-2 border-[#B8944D] p-2 text-center"><div className="text-[7px] tracking-widest">✦ {printStoreName} ✦</div><div className="border-t border-[#B8944D] mt-1 pt-1 text-[9px] font-semibold">{editName || selectedEditProduct.name}</div><div className="text-[22px] font-black">{editPriceSell || selectedEditProduct.priceSell} ₽</div></div>}
+                        {printType === 'mini' && <div className="text-center"><div className="text-[7px] text-slate-500">{editName || selectedEditProduct.name}</div><div className="text-[22px] font-black">{editPriceSell || selectedEditProduct.priceSell} ₽</div></div>}
+                        {printType === 'book' && <div className="border-4 border-double border-[#9A7951] bg-[#F7F0DF] text-[#493923] p-2 text-center"><div className="text-[7px]">❦ {printStoreName} ❦</div><div className="border-y border-[#B59A70] my-1 py-1 text-[9px] font-serif font-bold">{editName || selectedEditProduct.name}</div><div className="text-[22px] font-serif font-black">{editPriceSell || selectedEditProduct.priceSell} ₽</div></div>}
+                        {printType === 'modern' && <div className="border border-slate-300 rounded-xl p-2 text-left"><div className="bg-sky-600 text-white inline-block px-2 py-0.5 text-[7px] font-black">ЦЕНА СЕГОДНЯ</div><div className="text-[9px] font-semibold">{editName || selectedEditProduct.name}</div><div className="text-[22px] font-black text-sky-700">{editPriceSell || selectedEditProduct.priceSell} ₽</div></div>}
                       </div>
 
  

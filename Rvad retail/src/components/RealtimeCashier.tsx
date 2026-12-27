@@ -269,6 +269,9 @@ export default function RealtimeCashier({ open, cashierName, onClose, onCommand 
       const url = `wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1alpha.GenerativeService.BidiGenerateContentConstrained?access_token=${token}`;
       addDiagnostic('WEBSOCKET_CONNECTING', `model=${credentials.model}, api=v1alpha`);
       const socket = new WebSocket(url);
+      // Google Live may deliver JSON frames as text or binary data depending on the
+      // browser/runtime. Normalize all supported WebSocket payload types before parsing.
+      socket.binaryType = 'arraybuffer';
       socketRef.current = socket;
       socket.onopen = () => {
         if (socketRef.current !== socket) return;
@@ -318,16 +321,29 @@ export default function RealtimeCashier({ open, cashierName, onClose, onCommand 
           }
         }, CONNECTION_TIMEOUT_MS);
       };
-      socket.onmessage = (event) => {
+      socket.onmessage = async (event) => {
         try {
-          const data = typeof event.data === 'string' ? event.data : '';
-          if (data) {
-            const parsed = JSON.parse(data);
-            addDiagnostic('SERVER_MESSAGE', `keys=${Object.keys(parsed || {}).join(',')}; payload=${JSON.stringify(parsed).slice(0, 900)}`);
-            void handleMessage(parsed);
+          let data: string;
+          if (typeof event.data === 'string') {
+            data = event.data;
+          } else if (event.data instanceof ArrayBuffer) {
+            data = new TextDecoder().decode(event.data);
+          } else if (typeof Blob !== 'undefined' && event.data instanceof Blob) {
+            data = await event.data.text();
+          } else {
+            addDiagnostic('SERVER_FRAME_UNSUPPORTED', `type=${Object.prototype.toString.call(event.data)}`);
+            return;
           }
-        } catch {
-          failConnection('Получено некорректное сообщение от Gemini Live.');
+          if (!data.trim()) {
+            addDiagnostic('SERVER_FRAME_EMPTY', 'Gemini прислал пустой WebSocket frame');
+            return;
+          }
+          const parsed = JSON.parse(data);
+          addDiagnostic('SERVER_MESSAGE', `keys=${Object.keys(parsed || {}).join(',')}; payload=${JSON.stringify(parsed).slice(0, 1200)}`);
+          await handleMessage(parsed);
+        } catch (messageError: any) {
+          addDiagnostic('SERVER_MESSAGE_PARSE_ERROR', `${messageError?.name || 'Error'}: ${messageError?.message || String(messageError)}`);
+          failConnection('Не удалось прочитать сообщение Gemini Live. Подробности есть в диагностике.');
         }
       };
       socket.onerror = () => {

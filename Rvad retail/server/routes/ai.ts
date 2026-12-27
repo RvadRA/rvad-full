@@ -995,12 +995,12 @@ router.post('/ai/cashier/interpret', requireAuth(), async (req, res) => {
     }
     // Deterministic ambiguity guard: if an add-like command names only a shared
     // part of multiple catalogue products, never let the model guess one variant.
-    const requestsProductMutation = /\\b(добав(?:ь|ить|ьте)?|полож(?:и|ить|ьте)?|внес(?:и|ти|ите)?|пробей|добавляй|закинь)\\b/i.test(normalizedTranscript);
+    const requestsProductMutation = /\b(добав(?:ь|ить|ьте)?|полож(?:и|ить|ьте)?|внес(?:и|ти|ите)?|пробей|добавляй|закинь)\b/i.test(normalizedTranscript);
     if (requestsProductMutation) {
       const stopWords = new Set(['добавь','добавить','добавьте','добавляй','положи','положить','положьте','внеси','внести','внесите','пробей','закинь','пожалуйста','мне','нам','в','на','по','штук','штуки','штука','шт','упаковку','упаковки','упаковка','килограмм','кг','литров','литра','литр','есть','у','нас','товар','товара','товары']);
       const transcriptWords = normalizedTranscript.split(/[^а-яa-z0-9,]+/i).filter(Boolean);
       const catalogueWords = new Set(productCatalog.flatMap((p: any) => p.name.toLocaleLowerCase('ru-RU').replace(/ё/g, 'е').split(/[^а-яa-z0-9,]+/i).filter(Boolean)));
-      const identifyingWords = [...new Set(transcriptWords.filter(word => !stopWords.has(word) && !/^\\d+(?:[,.]\\d+)?$/.test(word) && catalogueWords.has(word)))];
+      const identifyingWords = [...new Set(transcriptWords.filter(word => !stopWords.has(word) && !/^\d+(?:[,.]\d+)?$/.test(word) && catalogueWords.has(word)))];
       if (identifyingWords.length >= 2) {
         const candidates = productCatalog.filter((p: any) => {
           const nameWords = new Set(p.name.toLocaleLowerCase('ru-RU').replace(/ё/g, 'е').split(/[^а-яa-z0-9,]+/i).filter(Boolean));
@@ -1048,7 +1048,7 @@ router.post('/ai/cashier/interpret', requireAuth(), async (req, res) => {
     }):[];
     if(!actions.length||actions.length!==parsed.actions.length)return res.json({intent:'clarify',message:'Не удалось безопасно проверить все действия. Уточните команду; корзина не изменена.',actions:[],items:[],customerId:null,paymentMethod:null});
     return res.json({intent:'execute_actions',message,actions,items:[],customerId:null,paymentMethod:null});
-  } catch(error:any){console.error('AI Cashier interpretation failed:',error);return res.status(502).json({error:'Не удалось обработать команду. Попробуйте ещё раз.'});}
+  } catch(error:any){const detail=String(error?.message||error||'Unknown error').slice(0,1200);console.error('[AI Cashier] interpretation failed:',{name:error?.name,code:error?.code,status:error?.status||error?.statusCode,message:detail,requestId:req.headers['x-request-id']||null});return res.status(502).json({error:'Не удалось обработать команду. Попробуйте ещё раз.',code:'AI_CASHIER_INTERPRET_FAILED'});}
 });
 
 

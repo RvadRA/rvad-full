@@ -9,6 +9,7 @@ interface RealtimeCashierProps {
   cashierName: string;
   onClose: () => void;
   onCommand: (transcript: string) => Promise<string>;
+  onConversationLog?: (speaker: 'user' | 'gemini', text: string) => void;
 }
 const phaseLabels: Record<VoicePhase, string> = {
   idle: 'Готов к разговору',
@@ -57,7 +58,7 @@ function resampleTo16k(input: Float32Array, sourceRate: number): Int16Array {
   return output;
 }
 
-export default function RealtimeCashier({ open, cashierName, onClose, onCommand }: RealtimeCashierProps) {
+export default function RealtimeCashier({ open, cashierName, onClose, onCommand, onConversationLog }: RealtimeCashierProps) {
   const [phase, setPhase] = useState<VoicePhase>('idle');
   const [error, setError] = useState('');
   const [lastTranscript, setLastTranscript] = useState('');
@@ -81,6 +82,7 @@ export default function RealtimeCashier({ open, cashierName, onClose, onCommand 
   const greetingSentRef = useRef(false);
   const commandInFlightRef = useRef(false);
   const inputTranscriptRef = useRef('');
+  const outputTranscriptRef = useRef('');
   const toolCallReceivedRef = useRef(false);
   const sessionReadyRef = useRef(false);
   const mountedRef = useRef(true);
@@ -193,7 +195,8 @@ export default function RealtimeCashier({ open, cashierName, onClose, onCommand 
         setPhase('thinking');
       }
       if (content.outputTranscription?.text) {
-        setAssistantText((current) => (current + content.outputTranscription.text).slice(-600));
+        outputTranscriptRef.current = (outputTranscriptRef.current + content.outputTranscription.text).slice(-4000);
+        setAssistantText((current) => (current + content.outputTranscription.text).slice(-4000));
         setPhase('speaking');
       }
       if (content.interrupted) {
@@ -207,6 +210,11 @@ export default function RealtimeCashier({ open, cashierName, onClose, onCommand 
         }
       }
       if (content.turnComplete) {
+        const completedUserText = inputTranscriptRef.current.trim();
+        const completedGeminiText = outputTranscriptRef.current.trim();
+        if (completedUserText) onConversationLog?.('user', completedUserText);
+        if (completedGeminiText) onConversationLog?.('gemini', completedGeminiText);
+        outputTranscriptRef.current = '';
         const transcript = inputTranscriptRef.current.trim();
         if (transcript && !toolCallReceivedRef.current && !commandInFlightRef.current) {
           commandInFlightRef.current = true;
@@ -323,13 +331,14 @@ export default function RealtimeCashier({ open, cashierName, onClose, onCommand 
             generationConfig: { responseModalities: ['AUDIO'] },
             inputAudioTranscription: {},
             outputAudioTranscription: {},
-            realtimeInputConfig: { automaticActivityDetection: { disabled: false } },
+            realtimeInputConfig: { automaticActivityDetection: { disabled: false, silenceDurationMs: 1200, prefixPaddingMs: 40 }, activityHandling: 'NO_INTERRUPTION' },
             systemInstruction: {
               parts: [{ text: [
                 'Ты — голосовой AI-кассир RetailOS. Всегда говори на русском языке, естественно, дружелюбно и коротко.',
                 'Сразу после подключения поздоровайся первым: «Здравствуйте! Я AI-кассир RetailOS. Я вас слушаю. Назовите товар или задайте вопрос».',
                 'Поддерживай непрерывный разговор. Не проси повторно нажимать микрофон после каждой фразы.',
-                'Для ЛЮБОЙ содержательной фразы пользователя вызывай cashier_command с точной фразой: команды добавления/изменения товаров, вопросы о цене, остатках, количестве, составе и общей сумме текущего чека, предварительные расчёты, вопросы клиента и уточнения. Не отвечай на вопросы о каталоге или чеке самостоятельно — инструмент вернёт проверенные данные. Вопрос о цене/остатке/сумме не является командой добавления товара. Если пользователь просто здоровается или говорит не по делу, отвечай естественно без инструмента.',
+                'Не вызывай cashier_command на обрывки, междометия, отдельные слова, паузы, слова-паразиты или незаконченные мысли. Дай кассиру договорить всю фразу; учитывай естественные паузы. Вызывай инструмент один раз только после завершённой мысли, если это вопрос о каталоге/чеке или команда. Приветствие, подтверждения вроде «да», «хорошо», «пожалуйста» без ясного действия не отправляй в POS — отвечай естественно или задай короткий уточняющий вопрос.',
+                'Для завершённой содержательной фразы вызывай cashier_command с полной фразой: команды добавления/изменения товаров, вопросы о цене, остатках, количестве, составе и общей сумме текущего чека, предварительные расчёты, вопросы клиента и уточнения. Не отвечай на вопросы о каталоге или чеке самостоятельно — инструмент вернёт проверенные данные. Вопрос о цене/остатке/сумме не является командой добавления товара.',
                 'После ответа cashier_command дождись toolResponse и САМ произнеси результат своим голосом Gemini Live. Повтори точное подтверждение POS: полное название выбранного товара и количество/единицу. Если POS попросил уточнение, задай этот вопрос и не добавляй товар. Не утверждай, что действие выполнено до результата инструмента. Не проводи оплату и не завершай продажу. Очистка корзины требует подтверждения. Никогда не используй голос браузера или отдельный TTS.',
                 'Не выдумывай остатки, цены или данные каталога.'
               ].join(' ') }]
@@ -476,9 +485,9 @@ export default function RealtimeCashier({ open, cashierName, onClose, onCommand 
         </div>
         <div className="mb-2 flex items-center gap-2 text-sm font-semibold"><span className={`h-2 w-2 rounded-full ${statusColor}`} />{phaseLabels[phase]}</div>
         <p className="mb-4 min-h-5 text-xs text-slate-400" aria-live="polite">{error || (phase === 'idle' ? 'Нажмите кнопку, чтобы начать разговор.' : 'Говорите естественно — Gemini остаётся на связи.')}</p>
-        {lastTranscript && <div className="mb-3 w-full rounded-xl border border-slate-700/70 bg-slate-900/70 p-3 text-left"><div className="mb-1 text-[10px] font-bold uppercase tracking-wider text-slate-500">Вы сказали</div><p className="text-xs text-slate-200">{lastTranscript}</p></div>}
-        {diagnosticLogs.length > 0 && <div className="mb-3 w-full rounded-xl border border-amber-500/30 bg-slate-950/90 p-3 text-left"><div className="mb-2 text-[10px] font-bold uppercase tracking-wider text-amber-300">Диагностика подключения</div><div className="max-h-36 overflow-y-auto space-y-1 font-mono text-[10px] leading-relaxed text-slate-300">{diagnosticLogs.map((line, index) => <div key={index} className="break-words">{line}</div>)}</div></div>}
-        {assistantText && <div className="mb-4 w-full rounded-xl border border-cyan-500/20 bg-cyan-950/20 p-3 text-left"><div className="mb-1 text-[10px] font-bold uppercase tracking-wider text-cyan-400">Gemini</div><p className="text-xs text-slate-200">{assistantText}</p></div>}
+        {lastTranscript && <div className="mb-3 w-full rounded-xl border border-slate-700/70 bg-slate-900/70 p-3 text-left"><div className="mb-1 text-[10px] font-bold uppercase tracking-wider text-slate-500">Вы сказали</div><div className="max-h-40 overflow-y-auto overscroll-contain pr-1"><p className="whitespace-pre-wrap break-words text-xs text-slate-200">{lastTranscript}</p></div></div>}
+        {diagnosticLogs.length > 0 && <div className="mb-3 w-full rounded-xl border border-amber-500/30 bg-slate-950/90 p-3 text-left"><div className="mb-2 text-[10px] font-bold uppercase tracking-wider text-amber-300">Диагностика подключения</div><div className="max-h-48 overflow-y-auto overscroll-contain space-y-1 font-mono text-[10px] leading-relaxed text-slate-300">{diagnosticLogs.map((line, index) => <div key={index} className="break-words">{line}</div>)}</div></div>}
+        {assistantText && <div className="mb-4 w-full rounded-xl border border-cyan-500/20 bg-cyan-950/20 p-3 text-left"><div className="mb-1 text-[10px] font-bold uppercase tracking-wider text-cyan-400">Gemini</div><div className="max-h-56 overflow-y-auto overscroll-contain pr-1"><p className="whitespace-pre-wrap break-words text-xs text-slate-200">{assistantText}</p></div></div>}
         <div className="flex w-full gap-3">
           {phase === 'idle' || phase === 'error'
             ? <button type="button" onClick={() => void startConversation()} className="flex flex-1 items-center justify-center gap-2 rounded-2xl bg-cyan-600 px-5 py-3.5 text-sm font-bold text-white shadow-lg transition hover:bg-cyan-500"><Mic className="h-4 w-4" />{phase === 'error' ? 'Повторить подключение' : 'Начать разговор'}</button>

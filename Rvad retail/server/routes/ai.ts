@@ -993,6 +993,29 @@ router.post('/ai/cashier/interpret', requireAuth(), async (req, res) => {
         : `Текущая корзина действительно пуста. Итого: ${formatRub(totals.total)} ₽.`;
       return res.json({ intent: 'answer', message, actions: [], items: [], customerId: null, paymentMethod: null });
     }
+    // Deterministic ambiguity guard: if an add-like command names only a shared
+    // part of multiple catalogue products, never let the model guess one variant.
+    const requestsProductMutation = /\\b(добав(?:ь|ить|ьте)?|полож(?:и|ить|ьте)?|внес(?:и|ти|ите)?|пробей|добавляй|закинь)\\b/i.test(normalizedTranscript);
+    if (requestsProductMutation) {
+      const stopWords = new Set(['добавь','добавить','добавьте','добавляй','положи','положить','положьте','внеси','внести','внесите','пробей','закинь','пожалуйста','мне','нам','в','на','по','штук','штуки','штука','шт','упаковку','упаковки','упаковка','килограмм','кг','литров','литра','литр','есть','у','нас','товар','товара','товары']);
+      const transcriptWords = normalizedTranscript.split(/[^а-яa-z0-9,]+/i).filter(Boolean);
+      const catalogueWords = new Set(productCatalog.flatMap((p: any) => p.name.toLocaleLowerCase('ru-RU').replace(/ё/g, 'е').split(/[^а-яa-z0-9,]+/i).filter(Boolean)));
+      const identifyingWords = [...new Set(transcriptWords.filter(word => !stopWords.has(word) && !/^\\d+(?:[,.]\\d+)?$/.test(word) && catalogueWords.has(word)))];
+      if (identifyingWords.length >= 2) {
+        const candidates = productCatalog.filter((p: any) => {
+          const nameWords = new Set(p.name.toLocaleLowerCase('ru-RU').replace(/ё/g, 'е').split(/[^а-яa-z0-9,]+/i).filter(Boolean));
+          return identifyingWords.every(word => nameWords.has(word));
+        });
+        if (candidates.length > 1) {
+          const options = candidates.map((p: any) => `• ${p.name}`).join('\\n');
+          return res.json({
+            intent: 'clarify',
+            message: `Нашёл несколько вариантов. Какой именно добавить?\\n${options}`,
+            actions: [], items: [], customerId: null, paymentMethod: null,
+          });
+        }
+      }
+    }
     const prompt = `Ты AI-кассир RetailOS. Определи: это команда изменить чек или обычный вопрос о товарах/текущем чеке?
 Для обычного вопроса отвечай status=answer и actions=[]. Используй только переданные данные каталога и текущего чека. Не выдумывай цену, остаток, количество, скидку или сумму. Если товар неясен — status=clarify и попроси уточнить.
 Поддерживай вопросы: цена товара и цена за N штук; общая сумма чека; список товаров и количества в чеке; количество конкретного товара; остаток на складе; предварительная стоимость нескольких единиц; гипотетическая сумма после добавления N (не изменяя чек); сравнение цен похожих товаров.

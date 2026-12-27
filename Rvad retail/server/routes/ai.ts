@@ -1010,7 +1010,8 @@ router.post('/ai/cashier/interpret', requireAuth(), async (req, res) => {
           const options = candidates.map((p: any) => `• ${p.name}`).join('\\n');
           return res.json({
             intent: 'clarify',
-            message: `Нашёл несколько вариантов. Какой именно добавить?\\n${options}`,\n            candidates: candidates.map((p: any) => ({ id: p.id, name: p.name })),
+            message: `Нашёл несколько вариантов. Какой именно добавить?\\n${options}`,
+            candidates: candidates.map((p: any) => ({ id: p.id, name: p.name })),
             actions: [], items: [], customerId: null, paymentMethod: null,
           });
         }

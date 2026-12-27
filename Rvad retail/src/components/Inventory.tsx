@@ -146,7 +146,7 @@ export default function Inventory({
     return localStorage.getItem('prestige_print_store_name') || 'Магазин "1000 Мелочей"';
   });
   const [printCopies, setPrintCopies] = useState<number>(24);
-  const [printType, setPrintType] = useState<'label' | 'shelf_standard' | 'shelf_colored' | 'label_tiny'>('shelf_standard');
+  const [printType, setPrintType] = useState<'label' | 'shelf_standard' | 'shelf_colored' | 'label_tiny' | 'compact' | 'premium' | 'mini' | 'book' | 'modern'>('shelf_standard');
   const [showPrintBarcode, setShowPrintBarcode] = useState(true);
   const [showPrintWholesale, setShowPrintWholesale] = useState(true);
   const [showPrintSku, setShowPrintSku] = useState(true);
@@ -2767,6 +2767,12 @@ COMMIT;`;
                         <option value="shelf_colored">Ценник «АКЦИЯ» (Яркий, жёлто-красный)</option>
                         <option value="label">Продуктовая наклейка со штрихкодом</option>
                         <option value="label_tiny">Крошечный стикер со штрихкодом (Для узкой ленты)</option>
+                        <option disabled>──────── Новые дизайны ────────</option>
+                        <option value="compact">Компактный ценник</option>
+                        <option value="premium">Премиум (чёрный / золотой)</option>
+                        <option value="mini">Минималистичный</option>
+                        <option value="book">Книжный (винтажный)</option>
+                        <option value="modern">Современный</option>
                       </select>
                     </div>
 
@@ -2893,7 +2899,13 @@ COMMIT;`;
                         )}
                       </div>
 
-                      {/* Barcode section */}
+ 
+                       {printType === 'compact' && <div className="h-full border-2 border-slate-800 p-2 flex flex-col justify-center text-center gap-1"><span className="text-[8px] font-black uppercase">ЦЕНА</span><span className="text-[10px] font-bold">{editName || selectedEditProduct.name}</span><span className="text-[28px] font-black">{editPriceSell || selectedEditProduct.priceSell} ₽</span></div>}
+                       {printType === 'premium' && <div className="h-full bg-[#171717] text-[#D8B66A] border-[3px] border-[#B8944D] p-2 flex flex-col justify-center text-center gap-2"><span className="text-[8px] uppercase tracking-widest">✦ {printStoreName} ✦</span><span className="border-t border-[#B8944D] pt-2 text-[11px] font-semibold">{editName || selectedEditProduct.name}</span><span className="text-[30px] font-black">{editPriceSell || selectedEditProduct.priceSell} ₽</span></div>}
+                       {printType === 'mini' && <div className="h-full flex flex-col justify-center text-center gap-1"><span className="text-[8px]">{editName || selectedEditProduct.name}</span><span className="text-[30px] font-black">{editPriceSell || selectedEditProduct.priceSell} ₽</span></div>}
+                       {printType === 'book' && <div className="h-full border-[4px] border-double border-[#9A7951] bg-[#F7F0DF] text-[#493923] p-2 flex flex-col justify-center text-center gap-2"><span className="text-[8px]">❦ {printStoreName} ❦</span><span className="border-y border-[#B59A70] py-2 text-[11px] font-serif font-bold">{editName || selectedEditProduct.name}</span><span className="text-[28px] font-serif font-black">{editPriceSell || selectedEditProduct.priceSell} ₽</span></div>}
+                       {printType === 'modern' && <div className="h-full border border-slate-300 rounded-xl p-2 flex flex-col justify-center text-left gap-2"><span className="self-start bg-sky-600 text-white rounded px-2 py-1 text-[8px] font-black">ЦЕНА СЕГОДНЯ</span><span className="text-[11px] font-semibold">{editName || selectedEditProduct.name}</span><span className="text-[30px] font-black text-sky-700">{editPriceSell || selectedEditProduct.priceSell} ₽</span></div>}
+                     {/* Barcode section */}
                       {showPrintBarcode && (
                         <div className="border-t border-dashed border-slate-300 pt-1 shrink-0 flex flex-col items-center">
                           <CleanBarcode 

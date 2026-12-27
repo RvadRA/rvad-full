@@ -862,12 +862,12 @@ export default function POS({ products, customers, sales, isOnline, onAddTransac
       if (result.intent === 'clarify' || result.intent === 'not_found') return finish(result.message, 'clarify');
       if (result.intent === 'answer') return finish(result.message);
       if (result.actions?.length) {
-        const productActions = result.actions.filter(a => ['add_product','set_quantity','remove_product'].includes(a.type));
+        const productActions = result.actions.filter(a => ['add_product','set_quantity','change_quantity','remove_product'].includes(a.type));
         for (const action of productActions) {
           const product = products.find(p => p.id === action.productId);
           if (!product) return finish('Товар не найден в текущем каталоге. Уточните название.', 'clarify');
           const current = cart.find(row => row.product.id === product.id)?.quantity || 0;
-          const target = action.type === 'add_product' ? current + (action.quantity || 0) : action.type === 'set_quantity' ? (action.quantity || 0) : 0;
+          const target = action.type === 'add_product' || action.type === 'change_quantity' ? current + (action.quantity || 0) : action.type === 'set_quantity' ? (action.quantity || 0) : 0;
           if (target > availableSaleUnits(product)) return finish(`Недостаточно остатка товара «${product.name}». Корзина не изменена.`, 'clarify');
         }
         setCart(prev => {
@@ -876,7 +876,8 @@ export default function POS({ products, customers, sales, isOnline, onAddTransac
             const product = products.find(p => p.id === action.productId)!;
             const index = next.findIndex(row => row.product.id === product.id);
             if (action.type === 'remove_product') { next = next.filter(row => row.product.id !== product.id); continue; }
-            const quantity = action.type === 'add_product' ? (index >= 0 ? next[index].quantity : 0) + (action.quantity || 1) : (action.quantity || 1);
+            const quantity = action.type === 'add_product' || action.type === 'change_quantity' ? (index >= 0 ? next[index].quantity : 0) + (action.quantity || 0) : (action.quantity || 1);
+            if (quantity <= 0) { next = next.filter(row => row.product.id !== product.id); continue; }
             if (index >= 0) next[index] = { ...next[index], quantity }; else next.push({ product, quantity, discountPercent: 0, customPrice: undefined });
           }
           return next;

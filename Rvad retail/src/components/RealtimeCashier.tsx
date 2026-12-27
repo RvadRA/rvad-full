@@ -80,6 +80,8 @@ export default function RealtimeCashier({ open, cashierName, onClose, onCommand 
   const onCommandRef = useRef(onCommand);
   const greetingSentRef = useRef(false);
   const commandInFlightRef = useRef(false);
+  const inputTranscriptRef = useRef('');
+  const toolCallReceivedRef = useRef(false);
   const sessionReadyRef = useRef(false);
   const mountedRef = useRef(true);
   const setupTimeoutRef = useRef<number | null>(null);
@@ -113,6 +115,8 @@ export default function RealtimeCashier({ open, cashierName, onClose, onCommand 
     nextPlaybackTimeRef.current = 0;
     greetingSentRef.current = false;
     commandInFlightRef.current = false;
+    inputTranscriptRef.current = '';
+    toolCallReceivedRef.current = false;
     sessionReadyRef.current = false;
   };
 
@@ -184,6 +188,7 @@ export default function RealtimeCashier({ open, cashierName, onClose, onCommand 
     if (message.serverContent) {
       const content = message.serverContent;
       if (content.inputTranscription?.text) {
+        inputTranscriptRef.current = (inputTranscriptRef.current + content.inputTranscription.text).slice(-1200);
         setLastTranscript((current) => (current + content.inputTranscription.text).slice(-300));
         setPhase('thinking');
       }
@@ -199,10 +204,37 @@ export default function RealtimeCashier({ open, cashierName, onClose, onCommand 
         if (part.inlineData?.mimeType?.startsWith('audio/pcm') && part.inlineData.data) playPcm(part.inlineData.data);
         if (part.text) setAssistantText((current) => (current + part.text).slice(-600));
       }
-      if (content.turnComplete) setPhase('listening');
+      if (content.turnComplete) {
+        const transcript = inputTranscriptRef.current.trim();
+        if (transcript && !toolCallReceivedRef.current && !commandInFlightRef.current) {
+          commandInFlightRef.current = true;
+          inputTranscriptRef.current = '';
+          addDiagnostic('POS_FALLBACK_DISPATCH', `Gemini не вызвал инструмент; передаю распознанную фразу в POS (${transcript.slice(0, 160)})`);
+          setPhase('thinking');
+          try {
+            const result = await onCommandRef.current(transcript);
+            setAssistantText(result.slice(-600));
+            addDiagnostic('POS_FALLBACK_RESULT', result.slice(0, 300));
+          } catch (fallbackError: any) {
+            const messageText = fallbackError?.message || 'Не удалось обработать команду в POS.';
+            setAssistantText(messageText);
+            addDiagnostic('POS_FALLBACK_ERROR', messageText.slice(0, 300));
+          } finally {
+            commandInFlightRef.current = false;
+            inputTranscriptRef.current = '';
+            toolCallReceivedRef.current = false;
+            setPhase('listening');
+          }
+        } else {
+          inputTranscriptRef.current = '';
+          toolCallReceivedRef.current = false;
+          setPhase('listening');
+        }
+      }
     }
 
     if (message.toolCall?.functionCalls?.length) {
+      toolCallReceivedRef.current = true;
       for (const call of message.toolCall.functionCalls) {
         if (call.name !== 'cashier_command') continue;
         if (commandInFlightRef.current) continue;
@@ -296,7 +328,7 @@ export default function RealtimeCashier({ open, cashierName, onClose, onCommand 
             tools: [{
               functionDeclarations: [{
                 name: 'cashier_command',
-                description: 'Передать фразу кассира существующему проверенному POS-обработчику. Вызывай для команд изменения корзины, выбора покупателя или способа оплаты.',
+                description: 'Обязательно передавай сюда каждую содержательную фразу кассира: добавление, поиск и удаление товара; изменение количества; выбор клиента и оплаты; вопросы о реальном составе текущего чека, сумме, ценах, остатках и количестве. POS-обработчик проверяет PostgreSQL и текущую корзину. Не отвечай по памяти и не утверждай, что товар добавлен без результата POS.',
                 parameters: {
                   type: 'OBJECT',
                   properties: { transcript: { type: 'STRING', description: 'Точная фраза пользователя' } },

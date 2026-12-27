@@ -1010,7 +1010,7 @@ router.post('/ai/cashier/interpret', requireAuth(), async (req, res) => {
           const options = candidates.map((p: any) => `• ${p.name}`).join('\\n');
           return res.json({
             intent: 'clarify',
-            message: `Нашёл несколько вариантов. Какой именно добавить?\\n${options}`,
+            message: `Нашёл несколько вариантов. Какой именно добавить?\\n${options}`,\n            candidates: candidates.map((p: any) => ({ id: p.id, name: p.name })),
             actions: [], items: [], customerId: null, paymentMethod: null,
           });
         }
@@ -1029,7 +1029,7 @@ router.post('/ai/cashier/interpret', requireAuth(), async (req, res) => {
 Покупатели из PostgreSQL: ${JSON.stringify(customerDirectory)}
 Текущий чек: ${JSON.stringify(cart)}
 Итоги текущего чека: ${JSON.stringify(totals)}
-Фраза: ${JSON.stringify(transcript)}`;
+Контекст незавершённого уточнения (если передан): ${JSON.stringify(req.body?.clarificationContext || null)}. Если контекст есть, воспринимай текущую фразу как ответ на предыдущий вопрос, а не как новую команду. Выбирать можно ТОЛЬКО из переданных candidates. Сохрани количество и намерение из originalTranscript. Если ответ однозначно соответствует одному кандидату — верни add_product с его точным ID и количеством из исходной команды. Если неоднозначно — status=clarify и actions=[]. Не добавляй товар, если пользователь не выбрал конкретный вариант.\nФраза: ${JSON.stringify(transcript)}`;
     const response = await generateContentWithRetry(ai,{model:"gemini-3.5-flash",contents:prompt,config:{responseMimeType:"application/json"}});
     const raw=String(response.text||'').trim(); let parsed:any;
     try{parsed=JSON.parse(raw);}catch{const start=raw.indexOf('{'),end=raw.lastIndexOf('}');if(start<0||end<=start)throw new Error('ИИ вернул некорректный ответ.');parsed=JSON.parse(raw.slice(start,end+1));}

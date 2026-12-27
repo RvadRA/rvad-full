@@ -154,6 +154,13 @@ export default function Inventory({
   const [isGeneratingPdf, setIsGeneratingPdf] = useState(false);
   const [printDestination, setPrintDestination] = useState<'paper' | 'pdf'>('pdf');
   const [printColumns, setPrintColumns] = useState<number>(4);
+  type PrinterProfile = 'a4' | 'thermal-small' | 'thermal-large';
+  const [printerProfile, setPrinterProfile] = useState<PrinterProfile>(() => {
+    const saved = localStorage.getItem('rvad_price_printer_profile');
+    return saved === 'thermal-small' || saved === 'thermal-large' || saved === 'a4' ? saved : 'a4';
+  });
+  const [labelWidthMm, setLabelWidthMm] = useState<number>(() => Number(localStorage.getItem('rvad_price_label_width')) || 50);
+  const [labelHeightMm, setLabelHeightMm] = useState<number>(() => Number(localStorage.getItem('rvad_price_label_height')) || 30);
   const [showPdfInstructions, setShowPdfInstructions] = useState(false);
 
   // Correction modal state
@@ -1142,77 +1149,46 @@ COMMIT;`;
     if (!container) return;
     setIsGeneratingPdf(true);
     try {
-      // Create high-resolution snapshot for clear barcode scanning
-      const canvas = await html2canvas(container, {
-        scale: 2,
-        useCORS: true,
-        allowTaint: true,
-        backgroundColor: '#ffffff',
-        logging: false,
-        onclone: (clonedDoc) => {
-          const clonedArea = clonedDoc.getElementById('printable-sheets-area');
-          if (clonedArea) {
-            // Remove border radius and shadows for clean PDF export
-            clonedArea.style.borderRadius = '0px';
-            clonedArea.style.border = 'none';
-            clonedArea.style.boxShadow = 'none';
-            clonedArea.style.margin = '0';
-          }
-
-          const styles = clonedDoc.querySelectorAll('style');
-          styles.forEach((styleTag) => {
-            if (styleTag.textContent) {
-              styleTag.textContent = replaceOklchInString(styleTag.textContent);
-            }
-          });
-
-          const allElements = clonedDoc.querySelectorAll('*');
-          allElements.forEach((el) => {
-            const htmlEl = el as any;
-            if (htmlEl.style && htmlEl.style.cssText) {
-              htmlEl.style.cssText = replaceOklchInString(htmlEl.style.cssText);
-            }
-            if (htmlEl.style && htmlEl.style.color && (htmlEl.style.color.includes('oklch') || htmlEl.style.color.includes('oklab'))) {
-              htmlEl.style.color = replaceOklchInString(htmlEl.style.color);
-            }
-            const fill = el.getAttribute('fill');
-            if (fill && (fill.includes('oklch') || fill.includes('oklab'))) {
-              el.setAttribute('fill', replaceOklchInString(fill));
-            }
-            const stroke = el.getAttribute('stroke');
-            if (stroke && (stroke.includes('oklch') || stroke.includes('oklab'))) {
-              el.setAttribute('stroke', replaceOklchInString(stroke));
-            }
-          });
-        },
-      });
-      const imgData = canvas.toDataURL('image/png');
-      const pdf = new jsPDF('p', 'mm', 'a4');
-      const pdfWidth = pdf.internal.pageSize.getWidth();
-      const pdfHeight = pdf.internal.pageSize.getHeight();
-      
-      const imgWidth = pdfWidth;
-      const imgHeight = (canvas.height * imgWidth) / canvas.width;
-      let heightLeft = imgHeight;
-      let position = 0;
-
-      // Draw standard A4 pages seamlessly
-      pdf.addImage(imgData, 'PNG', 0, position, imgWidth, imgHeight);
-      heightLeft -= pdfHeight;
-
-      while (heightLeft >= 0) {
-        position = heightLeft - imgHeight;
-        pdf.addPage();
-        pdf.addImage(imgData, 'PNG', 0, position, imgWidth, imgHeight);
-        heightLeft -= pdfHeight;
+      const tagElements = Array.from(container.querySelectorAll<HTMLElement>('[data-price-tag]'));
+      if (tagElements.length === 0) throw new Error('Нет ценников для экспорта.');
+      const images: { data: string; width: number; height: number }[] = [];
+      for (const element of tagElements) {
+        const canvas = await html2canvas(element, {
+          scale: 3, useCORS: true, backgroundColor: '#ffffff', logging: false,
+          onclone: (clonedDoc) => clonedDoc.querySelectorAll('style').forEach(styleTag => {
+            if (styleTag.textContent) styleTag.textContent = replaceOklchInString(styleTag.textContent);
+          })
+        });
+        images.push({ data: canvas.toDataURL('image/png'), width: canvas.width, height: canvas.height });
       }
-
-      const cleanName = (selectedEditProduct?.name || 'product').replace(/[^a-zA-Z0-9а-яА-ЯёЁ_\-\s]/g, '');
-      pdf.save(`Cenniki_1000Melochey_${cleanName}.pdf`);
+      if (printerProfile !== 'a4') {
+        const width = Math.max(20, labelWidthMm), height = Math.max(15, labelHeightMm);
+        const orientation = width > height ? 'landscape' : 'portrait';
+        const pdf = new jsPDF({ orientation, unit: 'mm', format: [width, height], compress: true });
+        images.forEach((img, index) => {
+          if (index > 0) pdf.addPage([width, height], orientation);
+          pdf.addImage(img.data, 'PNG', 0, 0, width, height, undefined, 'FAST');
+        });
+        pdf.save('Cenniki_thermal_' + images.length + '_labels.pdf');
+      } else {
+        const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4', compress: true });
+        const pageWidth = 210, pageHeight = 297, margin = 8, gap = 3;
+        const columns = Math.max(1, Math.min(5, printColumns));
+        const cellWidth = (pageWidth - margin * 2 - gap * (columns - 1)) / columns;
+        const cellHeight = cellWidth * 0.75;
+        const rows = Math.max(1, Math.floor((pageHeight - margin * 2 + gap) / (cellHeight + gap)));
+        const perPage = columns * rows;
+        images.forEach((img, index) => {
+          if (index > 0 && index % perPage === 0) pdf.addPage('a4', 'portrait');
+          const indexOnPage = index % perPage;
+          const col = indexOnPage % columns, row = Math.floor(indexOnPage / columns);
+          pdf.addImage(img.data, 'PNG', margin + col * (cellWidth + gap), margin + row * (cellHeight + gap), cellWidth, cellHeight, undefined, 'FAST');
+        });
+        pdf.save('Cenniki_A4_' + images.length + '_labels.pdf');
+      }
     } catch (error) {
       console.error('PDF generation error:', error);
-      // Fallback: trigger standard browser printing UI if libraries fail
-      window.print();
+      alert(error instanceof Error ? error.message : 'Не удалось создать PDF. Исходные данные не изменены.');
     } finally {
       setIsGeneratingPdf(false);
     }
@@ -3346,7 +3322,7 @@ COMMIT;`;
                 print-color-adjust: exact !important;
               }
               @page {
-                size: A4 portrait;
+                size: ${printerProfile === 'a4' ? 'A4 portrait' : labelWidthMm + 'mm ' + labelHeightMm + 'mm'};
                 margin: 0;
               }
               body, html {
@@ -3358,16 +3334,13 @@ COMMIT;`;
                 print-color-adjust: exact !important;
               }
               #printable-sheets-area {
-                width: 210mm !important;
-                min-height: 297mm !important;
-                padding: 0 !important;
-                box-sizing: border-box !important;
-                margin: 0 auto !important;
-                border: none !important;
-                box-shadow: none !important;
-                background: #ffffff !important;
-                overflow: visible !important;
+                width: ${printerProfile === 'a4' ? '210mm' : labelWidthMm + 'mm'} !important;
+                min-height: ${printerProfile === 'a4' ? '297mm' : labelHeightMm + 'mm'} !important;
+                padding: 0 !important; box-sizing: border-box !important; margin: 0 auto !important;
+                border: none !important; box-shadow: none !important; background: #ffffff !important; overflow: visible !important;
               }
+              .price-tag-item { break-inside: avoid !important; page-break-inside: avoid !important; }
+              ${printerProfile === 'a4' ? '' : '.price-tag-item { break-after: page !important; page-break-after: always !important; }'}
               @page {
                 size: A4 portrait;
                 margin: 0;
@@ -3427,6 +3400,34 @@ COMMIT;`;
               </div>
 
               <div className="flex flex-col gap-1">
+                <span className="text-[9px] text-slate-500 font-mono font-bold uppercase tracking-wider">Тип принтера:</span>
+                <select value={printerProfile} onChange={(e) => {
+                  const value = e.target.value as PrinterProfile;
+                  setPrinterProfile(value); localStorage.setItem('rvad_price_printer_profile', value);
+                }} className="bg-slate-950 border border-slate-800 rounded-xl p-2 text-[11px] text-slate-200 font-bold h-[38px]">
+                  <option value="a4">Обычный принтер A4</option>
+                  <option value="thermal-small">Маленький термопринтер</option>
+                  <option value="thermal-large">Большой термопринтер</option>
+                </select>
+              </div>
+              {printerProfile !== 'a4' && (
+                <div className="grid grid-cols-2 gap-2">
+                  <label className="flex flex-col gap-1 text-[9px] text-slate-400">Ширина, мм
+                    <input type="number" min="20" max="200" value={labelWidthMm} onChange={e => {
+                      const value = Math.max(20, Math.min(200, Number(e.target.value) || 20));
+                      setLabelWidthMm(value); localStorage.setItem('rvad_price_label_width', String(value));
+                    }} className="bg-slate-950 border border-slate-800 rounded-lg p-2 text-white"/>
+                  </label>
+                  <label className="flex flex-col gap-1 text-[9px] text-slate-400">Высота, мм
+                    <input type="number" min="15" max="300" value={labelHeightMm} onChange={e => {
+                      const value = Math.max(15, Math.min(300, Number(e.target.value) || 15));
+                      setLabelHeightMm(value); localStorage.setItem('rvad_price_label_height', String(value));
+                    }} className="bg-slate-950 border border-slate-800 rounded-lg p-2 text-white"/>
+                  </label>
+                </div>
+              )}
+              {printerProfile === 'a4' && (
+              <div className="flex flex-col gap-1">
                 <span className="text-[9px] text-slate-500 font-mono font-bold uppercase tracking-wider">Колонок на листе А4:</span>
                 <select
                   value={printColumns}
@@ -3440,6 +3441,7 @@ COMMIT;`;
                   <option value={5}>5 колонок (мелкие)</option>
                 </select>
               </div>
+              )}
               
               <div className="flex items-end gap-2 pt-2 sm:pt-0">
                 {printDestination === 'pdf' ? (
@@ -3523,8 +3525,8 @@ COMMIT;`;
           <div className="w-full overflow-x-auto pb-4">
             <div 
               id="printable-sheets-area" 
-              className="bg-white p-4 rounded-3xl border border-slate-300 shadow-xl overflow-hidden print:p-0 print:m-0 print:border-none print:shadow-none min-h-[297mm] mx-auto print:max-w-none"
-              style={{ width: '210mm', minWidth: '210mm' }}
+              className="bg-white p-4 rounded-3xl border border-slate-300 shadow-xl overflow-hidden print:p-0 print:m-0 print:border-none print:shadow-none mx-auto print:max-w-none"
+              style={{ width: printerProfile === 'a4' ? '210mm' : labelWidthMm + 'mm', minWidth: printerProfile === 'a4' ? '210mm' : labelWidthMm + 'mm', minHeight: printerProfile === 'a4' ? '297mm' : labelHeightMm + 'mm' }}
             >
               <div 
                 className="grid justify-items-center justify-center print:gap-4 print:p-0"
@@ -3549,8 +3551,12 @@ COMMIT;`;
                 return (
                   <div 
                     key={i} 
-                    className="w-full aspect-[4/3] bg-white text-black break-inside-avoid print:break-inside-avoid"
+                    className="price-tag-item w-full aspect-[4/3] bg-white text-black break-inside-avoid print:break-inside-avoid"
+                    data-price-tag="true"
                     style={{
+                      width: printerProfile === 'a4' ? '100%' : labelWidthMm + 'mm',
+                      height: printerProfile === 'a4' ? 'auto' : labelHeightMm + 'mm',
+                      aspectRatio: printerProfile === 'a4' ? '4 / 3' : 'auto',
                       padding: s.padding,
                       border: `${s.borderWidth} solid #000000`,
                       borderRadius: '8px',

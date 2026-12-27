@@ -409,9 +409,12 @@ export const api = {
       transcript: string;
       products: Array<Pick<Product, 'id' | 'name' | 'barcode' | 'sku' | 'unit' | 'saleUnit' | 'stock' | 'priceSell' | 'priceWholesale'>>;
       customers: Array<Pick<Customer, 'id' | 'name' | 'phone'>>;
+      cart: Array<{ productId: string; name: string; quantity: number; unitPrice: number; lineTotal: number }>;
+      totals: { subtotal: number; discount: number; total: number };
     }): Promise<{
-      intent: 'add_products' | 'select_customer' | 'set_payment_method' | 'clear_cart' | 'answer' | 'clarify' | 'not_found';
+      intent: 'execute_actions' | 'answer' | 'clarify' | 'not_found' | 'add_products' | 'select_customer' | 'set_payment_method' | 'clear_cart';
       message: string;
+      actions?: Array<{ type: 'add_product' | 'set_quantity' | 'change_quantity' | 'remove_product | 'select_customer' | 'set_payment_method' | 'clear_cart'; productId?: string; quantity?: number; customerId?: string; paymentMethod?: 'CASH' | 'CARD' | 'DEBT' }>;
       items: Array<{ productId: string; quantity: number }>;
       customerId: string | null;
       paymentMethod: 'CASH' | 'CARD' | 'DEBT' | null;

@@ -147,7 +147,7 @@ export default function Inventory({
     return localStorage.getItem('prestige_print_store_name') || 'Магазин "1000 Мелочей"';
   });
   const [printCopies, setPrintCopies] = useState<number>(24);
-  const [printType, setPrintType] = useState<'label' | 'shelf_standard' | 'shelf_colored' | 'label_tiny' | 'compact' | 'premium' | 'mini' | 'book' | 'modern' | 'rvad_modern_pro'>('shelf_standard');
+  const [printType, setPrintType] = useState<'label' | 'shelf_standard' | 'shelf_colored' | 'label_tiny' | 'compact' | 'premium' | 'mini' | 'book' | 'modern' | 'rvad_modern_pro' | 'premium_promo'>('shelf_standard');
   const [showPrintBarcode, setShowPrintBarcode] = useState(true);
   const [showPrintWholesale, setShowPrintWholesale] = useState(true);
   const [showPrintSku, setShowPrintSku] = useState(true);
@@ -2775,6 +2775,7 @@ COMMIT;`;
                         <option value="book">Книжный (винтажный)</option>
                         <option value="modern">Современный</option>
                         <option value="rvad_modern_pro">Фирменный синий — фото, QR и штрихкод</option>
+                        <option value="premium_promo">Premium Promo — фото и крупная цена</option>
                       </select>
                     </div>
 
@@ -3573,7 +3574,7 @@ COMMIT;`;
                     style={{
                       width: printerProfile === 'a4' ? '100%' : labelWidthMm + 'mm',
                       height: printerProfile === 'a4' ? 'auto' : labelHeightMm + 'mm',
-                      aspectRatio: printerProfile === 'a4' ? '4 / 3' : 'auto',
+                      aspectRatio: printerProfile === 'a4' ? ((printType === 'rvad_modern_pro' || printType === 'premium_promo') ? '2.4 / 1' : '4 / 3') : 'auto',
                       padding: s.padding,
                       border: `${s.borderWidth} solid #000000`,
                       borderRadius: '8px',
@@ -3612,34 +3613,53 @@ COMMIT;`;
                     <div className="flex-1 flex flex-col justify-center overflow-hidden">
                       {printType === 'rvad_modern_pro' && (() => {
                         const productImage = editImageUrl || selectedEditProduct.imageUrl || '';
-                        const showProductImage = printerProfile === 'a4' || (labelWidthMm >= 70 && labelHeightMm >= 40);
                         const qrValue = editBarcode || selectedEditProduct.barcode || editSku || selectedEditProduct.sku || selectedEditProduct.id;
                         return (
-                          <div className="relative h-full w-full overflow-hidden flex items-stretch bg-white" style={{ border: '1px solid #bfdbfe', borderRadius: '3mm' }}>
-                            <div aria-hidden="true" className="absolute -top-8 -left-8 w-24 h-24 bg-sky-100" style={{ transform: 'rotate(45deg)' }} />
-                            <div aria-hidden="true" className="absolute bottom-0 left-0 h-1.5 w-full bg-sky-600" />
+                          <div className="relative h-full w-full overflow-hidden flex items-stretch bg-white" style={{ border: '1px solid #dbeafe', borderRadius: '3mm' }}>
+                            <div aria-hidden="true" className="absolute -top-8 -right-8 h-24 w-24 bg-blue-500" style={{ transform: 'rotate(45deg)' }} />
+                            <div aria-hidden="true" className="absolute top-0 right-0 h-1 w-20 bg-blue-300" style={{ transform: 'rotate(45deg)', transformOrigin: 'right top' }} />
                             <div className="relative z-10 flex min-w-0 flex-1 flex-col justify-between p-2">
-                              <div className="flex items-center gap-1">
-                                <span className="inline-block h-1.5 w-5 rounded-full bg-sky-600" />
-                                <span className="text-[7px] font-extrabold tracking-[0.16em] text-sky-700 uppercase">ЦЕННИК</span>
+                              <div className="min-w-0">
+                                <div className="font-extrabold leading-tight text-slate-950 break-words" style={{ fontSize: printerProfile === 'a4' ? '15px' : labelWidthMm >= 70 ? '11px' : '8px' }}>{editName || selectedEditProduct.name}</div>
+                                <div className="mt-1 text-[7px] font-semibold text-slate-500">Арт.: {editSku || selectedEditProduct.sku || '—'}</div>
                               </div>
-                              <div className="flex min-h-0 flex-1 items-center gap-2 py-1">
-                                {showProductImage && productImage && <img src={productImage} crossOrigin="anonymous" alt="" className="h-14 w-14 shrink-0 rounded-md border border-slate-200 object-contain bg-white p-1" />}
+                              <div className="flex min-w-0 items-end justify-between gap-2">
                                 <div className="min-w-0 flex-1">
-                                  <div className="font-extrabold leading-tight text-slate-950 break-words" style={{ fontSize: printerProfile === 'a4' ? '12px' : labelWidthMm >= 70 ? '10px' : '7px' }}>{editName || selectedEditProduct.name}</div>
-                                  <div className="mt-1 text-[7px] font-semibold text-slate-500">Арт.: {editSku || selectedEditProduct.sku || '—'}</div>
-                                  {showPrintWholesale && <div className="mt-1 text-[7px] text-slate-500">Опт: {editPriceWholesale || selectedEditProduct.priceWholesale || '—'} ₽</div>}
+                                  <div className="max-w-full overflow-hidden">
+                                    <CleanBarcode value={editBarcode || selectedEditProduct.barcode || '4601234567890'} s={{ barcodeHeight: printerProfile === 'a4' ? '34px' : labelWidthMm >= 70 ? '25px' : '17px', barcodeText: '7px' }} />
+                                  </div>
+                                </div>
+                                <div className="shrink-0 rounded-lg bg-blue-50 px-2 py-2 text-center">
+                                  <div className="whitespace-nowrap font-black leading-none text-slate-950" style={{ fontSize: printerProfile === 'a4' ? '30px' : labelWidthMm >= 70 ? '25px' : '17px' }}>{editPriceSell || selectedEditProduct.priceSell} ₽</div>
                                 </div>
                               </div>
-                              <div className="flex items-end justify-between gap-2">
-                                <div className="rounded bg-white p-1"><QRCodeSVG value={String(qrValue)} size={printerProfile === 'a4' ? 54 : labelWidthMm >= 70 ? 38 : 24} level="M" includeMargin={false} /></div>
-                                <div className="min-w-0 rounded-md bg-sky-600 px-2 py-1.5 text-right text-white shadow-sm">
-                                  <div className="text-[6px] font-bold uppercase tracking-wider text-sky-100">Цена</div>
-                                  <div className="whitespace-nowrap font-black leading-none" style={{ fontSize: printerProfile === 'a4' ? '26px' : labelWidthMm >= 70 ? '22px' : '15px' }}>{editPriceSell || selectedEditProduct.priceSell} ₽</div>
-                                </div>
+                              <div className="absolute bottom-1 right-1 opacity-0 pointer-events-none"><QRCodeSVG value={String(qrValue)} size={1} /></div>
+                            </div>
+                          </div>
+                        );
+                      })()}
+                      {printType === 'premium_promo' && (() => {
+                        const productImage = editImageUrl || selectedEditProduct.imageUrl || '';
+                        const promoText = editPromoLabel || selectedEditProduct.promoLabel || 'АКЦИЯ';
+                        const price = editPriceSell || selectedEditProduct.priceSell;
+                        const originalPrice = Number(editOriginalPriceSell) || Number(selectedEditProduct.originalPriceSell) || 0;
+                        return (
+                          <div className="h-full w-full min-w-0 flex items-stretch gap-2 bg-white p-2" style={{ border: '1px solid #e5e7eb', borderRadius: '3mm' }}>
+                            <div className="flex w-[22%] shrink-0 items-center justify-center">
+                              {productImage ? <img src={productImage} crossOrigin="anonymous" alt="" className="max-h-full max-w-full object-contain" /> : <div className="text-[7px] text-slate-400">Фото нет</div>}
+                            </div>
+                            <div className="flex min-w-0 flex-1 flex-col justify-center">
+                              <div className="font-extrabold leading-tight text-slate-950 break-words" style={{ fontSize: printerProfile === 'a4' ? '15px' : labelWidthMm >= 70 ? '11px' : '8px' }}>{editName || selectedEditProduct.name}</div>
+                              <div className="mt-1 text-[7px] font-semibold text-slate-500">Арт.: {editSku || selectedEditProduct.sku || '—'}</div>
+                              <div className="mt-1 max-w-full overflow-hidden">
+                                <CleanBarcode value={editBarcode || selectedEditProduct.barcode || '4601234567890'} s={{ barcodeHeight: printerProfile === 'a4' ? '34px' : labelWidthMm >= 70 ? '25px' : '17px', barcodeText: '7px' }} />
                               </div>
                             </div>
-                            <div aria-hidden="true" className="absolute -right-7 -top-8 h-20 w-20 bg-sky-500/10" style={{ transform: 'rotate(45deg)' }} />
+                            <div className="flex w-[29%] shrink-0 flex-col items-center justify-center border-l-2 border-slate-300 pl-2">
+                              <span className="mb-2 rounded-full bg-red-600 px-2 py-1 text-center text-[8px] font-black text-white">{promoText}</span>
+                              {originalPrice > Number(price) && <span className="text-[8px] font-bold text-slate-500 line-through">{originalPrice} ₽</span>}
+                              <span className="whitespace-nowrap font-black leading-none text-slate-950" style={{ fontSize: printerProfile === 'a4' ? '32px' : labelWidthMm >= 70 ? '27px' : '18px' }}>{price} ₽</span>
+                            </div>
                           </div>
                         );
                       })()}
@@ -3799,8 +3819,8 @@ COMMIT;`;
                       )}
                     </div>
 
-                    {/* Barcode section */}
-                    {showPrintBarcode && (
+                    {/* Barcode section: the two reference layouts render the barcode inside their own composition. */}
+                    {showPrintBarcode && printType !== 'rvad_modern_pro' && printType !== 'premium_promo' && (
                       <div 
                         className="border-t border-dashed border-slate-300 shrink-0 flex flex-col items-center w-full"
                         style={{ 

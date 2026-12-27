@@ -1087,7 +1087,7 @@ router.post('/ai/cashier/live-token', requireAuth(), async (req, res) => {
             liveConnectConstraints: {
               model: `models/${model}`,
               config: {
-                responseModalities: ['TEXT' as any],
+                responseModalities: ['AUDIO' as any],
                 inputAudioTranscription: {},
                 outputAudioTranscription: {},
                 sessionResumption: {},

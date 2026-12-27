@@ -26,50 +26,62 @@ if (apiKey) {
 } else {
   console.warn("WARNING: GEMINI_API_KEY env variable is not found.");
 }
- // Robust wrapper to handle temporary 503 / Service Unavailable errors with exponential backoff and fallback
-  async function generateContentWithRetry(
-    aiClient: GoogleGenAI,
-    params: { model: string; contents: any; config?: any },
-    retries = 2
-  ): Promise<any> {
-    let attempt = 0;
-    while (true) {
-      try {
-        return await aiClient.models.generateContent(params);
-      } catch (error: any) {
-        const is503 = error?.status === 503 || 
-                      error?.statusCode === 503 || 
-                      String(error).includes("503") || 
-                      String(error).includes("UNAVAILABLE") || 
-                      String(error).includes("high demand") ||
-                      String(error).includes("overloaded");
+// Rotate through the available text models when a model is rate-limited or temporarily unavailable.
+const TEXT_MODEL_POOL = [
+  "gemini-3.5-flash",
+  "gemini-3.5-flash-lite",
+  "gemini-3.1-flash-lite",
+  "gemini-2.5-flash-lite",
+];
 
-        if (is503 && attempt < retries) {
-          attempt++;
-          const delay = attempt * 1000;
-          console.warn(`[Gemini Retry] Received 503/UNAVAILABLE for ${params.model}. Attempting retry ${attempt} of ${retries} after ${delay}ms...`);
+function isRetryableGeminiError(error: any): boolean {
+  const status = Number(error?.status || error?.statusCode || error?.response?.status);
+  const details = [error?.message, error?.code, error?.error?.status, error?.error?.message, String(error)].join(' ').toUpperCase();
+  return status === 429 || status === 503 || details.includes('RESOURCE_EXHAUSTED') ||
+    details.includes('RATE LIMIT') || details.includes('QUOTA') || details.includes('UNAVAILABLE') ||
+    details.includes('HIGH DEMAND') || details.includes('OVERLOADED');
+}
+
+async function generateContentWithRetry(
+  aiClient: GoogleGenAI,
+  params: { model: string; contents: any; config?: any },
+  retries = 1
+): Promise<any> {
+  const requestedPool = [params.model, ...TEXT_MODEL_POOL.filter(model => model !== params.model)];
+  const failures: Array<{ model: string; status?: number; message: string }> = [];
+
+  for (const model of requestedPool) {
+    for (let attempt = 0; attempt <= retries; attempt++) {
+      try {
+        const response = await aiClient.models.generateContent({ ...params, model });
+        if (model !== params.model) {
+          console.warn(`[Gemini Fallback] Switched from ${params.model} to ${model} after a rate limit or availability error.`);
+        }
+        return response;
+      } catch (error: any) {
+        const status = Number(error?.status || error?.statusCode || error?.response?.status) || undefined;
+        const message = String(error?.message || error || 'Unknown Gemini error').slice(0, 500);
+        failures.push({ model, status, message });
+        if (!isRetryableGeminiError(error)) throw error;
+
+        if (attempt < retries && status !== 429) {
+          const delay = 700 * (attempt + 1);
+          console.warn(`[Gemini Retry] ${model} returned ${status || 'temporary error'}; retrying in ${delay}ms.`);
           await new Promise(resolve => setTimeout(resolve, delay));
           continue;
         }
 
-        // Fallback to gemini-3.1-flash-lite if gemini-3.5-flash is temporarily unavailable
-        if (is503 && params.model === "gemini-3.5-flash") {
-          console.warn(`[Gemini Fallback] Retries exhausted for gemini-3.5-flash. Falling back to gemini-3.1-flash-lite...`);
-          try {
-            return await aiClient.models.generateContent({
-              ...params,
-              model: "gemini-3.1-flash-lite"
-            });
-          } catch (fallbackError: any) {
-            console.error(`[Gemini Fallback Failed]`, fallbackError);
-            throw fallbackError;
-          }
-        }
-
-        throw error;
+        console.warn(`[Gemini Fallback] ${model} is rate-limited/unavailable; trying the next model.`);
+        break;
       }
     }
   }
+
+  const summary = failures.map(item => `${item.model}: HTTP ${item.status || '-'} ${item.message}`).join(' | ');
+  const exhausted = new Error(`All configured Gemini text models are rate-limited or unavailable. ${summary}`);
+  (exhausted as any).status = 429;
+  throw exhausted;
+}
 
 // Local Barcode Database fallback
 const BARCODE_DB: Record<string, {
@@ -1065,7 +1077,7 @@ router.post('/ai/cashier/live-token', requireAuth(), async (req, res) => {
     return res.status(503).json({ requestId, stage: 'TOKEN_REQUEST', code: 'GEMINI_API_KEY_MISSING', error: 'На сервере Render отсутствует GEMINI_API_KEY.' });
   }
   try {
-    const liveModels = ['gemini-live-1', 'gemini-4-live'];
+    const liveModels = ['gemini-4-live', 'gemini-3.8-live', 'gemini-3-flash-live'];
     const excludedModels = Array.isArray(req.body?.excludeModels)
       ? req.body.excludeModels.filter((model: unknown): model is string => typeof model === 'string')
       : [];

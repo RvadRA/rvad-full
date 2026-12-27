@@ -235,7 +235,10 @@ export default function RealtimeCashier({ open, cashierName, onClose, onCommand 
       }
       for (const part of content.modelTurn?.parts || []) {
         if (!suppressGeminiReplyRef.current && part.inlineData?.mimeType?.startsWith('audio/pcm') && part.inlineData.data) playPcm(part.inlineData.data);
-        if (!suppressGeminiReplyRef.current && part.text) setAssistantText((current) => (current + part.text).slice(-600));
+        if (!suppressGeminiReplyRef.current && part.text) {
+          setAssistantText((current) => (current + part.text).slice(-600));
+          speakAuthoritativeResult(part.text);
+        }
       }
       if (content.turnComplete) {
         if (suppressGeminiReplyRef.current) suppressGeminiReplyRef.current = false;
@@ -347,7 +350,7 @@ export default function RealtimeCashier({ open, cashierName, onClose, onCommand 
         socket.send(JSON.stringify({
           setup: {
             model: `models/${credentials.model}`,
-            generationConfig: { responseModalities: ['AUDIO'], speechConfig: { languageCode: 'ru-RU' } },
+            generationConfig: { responseModalities: ['TEXT'] },
             inputAudioTranscription: {},
             outputAudioTranscription: {},
             realtimeInputConfig: { automaticActivityDetection: { disabled: false } },

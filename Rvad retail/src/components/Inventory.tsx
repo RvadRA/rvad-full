@@ -2856,10 +2856,10 @@ COMMIT;`;
                             <div className="flex items-center justify-center gap-2">
                               {/* Slit old pricing */}
                               <span className="text-[11px] line-through text-rose-500 font-bold leading-none font-mono">
-                                {Math.round((Number(editPriceSell) || selectedEditProduct.priceSell) * 1.25)} руб.
+                                {Number(editOriginalPriceSell) || Number(selectedEditProduct.originalPriceSell) || (Number(editPriceSell) || selectedEditProduct.priceSell)} руб.
                               </span>
                               <span className="bg-rose-500 text-white rounded text-[8px] font-extrabold px-1 py-0.2 select-none leading-none">
-                                -20%
+                                {editPromoLabel || selectedEditProduct.promoLabel || 'АКЦИЯ'}
                               </span>
                             </div>
 
@@ -3665,13 +3665,13 @@ COMMIT;`;
                               className="line-through text-rose-500 font-bold font-mono"
                               style={{ fontSize: s.strikeText }}
                             >
-                              {Math.round((Number(editPriceSell) || selectedEditProduct.priceSell) * 1.25)} руб.
+                              {Number(editOriginalPriceSell) || Number(selectedEditProduct.originalPriceSell) || (Number(editPriceSell) || selectedEditProduct.priceSell)} руб.
                             </span>
                             <span 
                               className="bg-rose-500 text-white rounded font-black font-mono leading-none"
                               style={{ fontSize: s.badgeText, padding: '1px 2px' }}
                             >
-                              -20%
+                              {editPromoLabel || selectedEditProduct.promoLabel || 'АКЦИЯ'}
                             </span>
                           </div>
   

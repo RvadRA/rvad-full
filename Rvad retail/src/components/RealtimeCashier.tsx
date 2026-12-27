@@ -141,6 +141,20 @@ export default function RealtimeCashier({ open, cashierName, onClose, onCommand 
     if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(payload));
   };
 
+  const speakAuthoritativeResult = (message: string) => {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window) || !message.trim()) return;
+    // POS result is the source of truth. Speak it directly instead of relying on
+    // Gemini to paraphrase a tool response (which can contradict the visible text).
+    window.speechSynthesis.cancel();
+    const utterance = new SpeechSynthesisUtterance(message);
+    utterance.lang = 'ru-RU';
+    utterance.rate = 1;
+    window.speechSynthesis.speak(utterance);
+    setAssistantText(message.slice(-600));
+    setPhase('speaking');
+    addDiagnostic('POS_RESULT_SPOKEN', message.slice(0, 300));
+  };
+
   const playPcm = (base64: string) => {
     const context = outputContextRef.current;
     if (!context || context.state === 'closed') return;
@@ -213,7 +227,7 @@ export default function RealtimeCashier({ open, cashierName, onClose, onCommand 
           setPhase('thinking');
           try {
             const result = await onCommandRef.current(transcript);
-            setAssistantText(result.slice(-600));
+            speakAuthoritativeResult(result);
             addDiagnostic('POS_FALLBACK_RESULT', result.slice(0, 300));
           } catch (fallbackError: any) {
             const messageText = fallbackError?.message || 'Не удалось обработать команду в POS.';
@@ -252,6 +266,7 @@ export default function RealtimeCashier({ open, cashierName, onClose, onCommand 
         } finally {
           commandInFlightRef.current = false;
         }
+        speakAuthoritativeResult(result);
         send({ toolResponse: { functionResponses: [{ name: call.name, id: call.id, response: { result } }] } });
       }
     }

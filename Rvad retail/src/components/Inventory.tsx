@@ -3612,8 +3612,6 @@ COMMIT;`;
                     {/* Body Pricing */}
                     <div className="flex-1 flex flex-col justify-center overflow-hidden">
                       {printType === 'rvad_modern_pro' && (() => {
-                        const productImage = editImageUrl || selectedEditProduct.imageUrl || '';
-                        const qrValue = editBarcode || selectedEditProduct.barcode || editSku || selectedEditProduct.sku || selectedEditProduct.id;
                         return (
                           <div className="relative h-full w-full overflow-hidden flex items-stretch bg-white" style={{ border: '1px solid #dbeafe', borderRadius: '3mm' }}>
                             <div aria-hidden="true" className="absolute -top-8 -right-8 h-24 w-24 bg-blue-500" style={{ transform: 'rotate(45deg)' }} />
@@ -3633,7 +3631,6 @@ COMMIT;`;
                                   <div className="whitespace-nowrap font-black leading-none text-slate-950" style={{ fontSize: printerProfile === 'a4' ? '30px' : labelWidthMm >= 70 ? '25px' : '17px' }}>{editPriceSell || selectedEditProduct.priceSell} ₽</div>
                                 </div>
                               </div>
-                              <div className="absolute bottom-1 right-1 opacity-0 pointer-events-none"><QRCodeSVG value={String(qrValue)} size={1} /></div>
                             </div>
                           </div>
                         );

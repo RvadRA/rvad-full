@@ -849,19 +849,28 @@ export default function POS({ products, customers, sales, isOnline, onAddTransac
     return { success: false, message: `${matched.name}: нет доступного остатка` };
   };
 
+  const pendingAiClarificationRef = useRef<{ originalTranscript: string; candidates: Array<{ id: string; name: string }> } | null>(null);
+
   const processAiCashierTranscript = async (transcript: string): Promise<string> => {
     const phrase = transcript.trim();
     if (!phrase) return 'Не удалось распознать фразу. Повторите, пожалуйста.';
     const finish = (result: string, status: AiHistoryEntry['status'] = 'success') => { saveAiHistory({ id: `ai-${Date.now()}-${Math.random().toString(36).slice(2,7)}`, timestamp: new Date().toISOString(), transcript: phrase, result, status }); return result; };
     try {
+      const pendingClarification = pendingAiClarificationRef.current;
       const result = await api.ai.interpretCashierCommand({
         transcript: phrase,
+        clarificationContext: pendingClarification ? { originalTranscript: pendingClarification.originalTranscript, candidates: pendingClarification.candidates } : undefined,
         products: products.map(({ id, name, barcode, sku, unit, saleUnit, stock, priceSell, priceWholesale }) => ({ id, name, barcode, sku, unit, saleUnit, stock, priceSell, priceWholesale })),
         customers: customers.map(({ id, name, phone }) => ({ id, name, phone })),
         cart: cart.map(({ product, quantity, customPrice, discountPercent }) => ({ productId: product.id, name: product.name, quantity, unitPrice: customPrice ?? (isWholesale ? product.priceWholesale : product.priceSell), lineTotal: quantity * (customPrice ?? (isWholesale ? product.priceWholesale : product.priceSell)) * (1 - (discountPercent || 0) / 100) })),
         totals: { subtotal: totalBeforeDiscount, discount: totalDiscount, total: finalPrice },
       });
-      if (result.intent === 'clarify' || result.intent === 'not_found') return finish(result.message, 'clarify');
+      if (result.intent === 'clarify') {
+        if (result.candidates?.length) pendingAiClarificationRef.current = { originalTranscript: pendingClarification?.originalTranscript || phrase, candidates: result.candidates };
+        return finish(result.message, 'clarify');
+      }
+      if (result.intent === 'not_found') { pendingAiClarificationRef.current = null; return finish(result.message, 'clarify'); }
+      pendingAiClarificationRef.current = null;
       if (result.intent === 'answer') return finish(result.message);
       if (result.actions?.length) {
         const productActions = result.actions.filter(a => ['add_product','set_quantity','change_quantity','remove_product'].includes(a.type));

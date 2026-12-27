@@ -858,6 +858,8 @@ export default function POS({ products, customers, sales, isOnline, onAddTransac
         transcript: phrase,
         products: products.map(({ id, name, barcode, sku, unit, saleUnit, stock, priceSell, priceWholesale }) => ({ id, name, barcode, sku, unit, saleUnit, stock, priceSell, priceWholesale })),
         customers: customers.map(({ id, name, phone }) => ({ id, name, phone })),
+        cart: cart.map(({ product, quantity, customPrice, discountPercent }) => ({ productId: product.id, name: product.name, quantity, unitPrice: customPrice ?? (isWholesale ? product.priceWholesale : product.priceSell), lineTotal: quantity * (customPrice ?? (isWholesale ? product.priceWholesale : product.priceSell)) * (1 - (discountPercent || 0) / 100) })),
+        totals: { subtotal: totalBeforeDiscount, discount: totalDiscount, total: finalPrice },
       });
       if (result.intent === 'clarify' || result.intent === 'not_found') return finish(result.message, 'clarify');
       if (result.intent === 'answer') return finish(result.message);

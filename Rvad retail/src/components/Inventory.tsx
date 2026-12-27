@@ -2832,12 +2832,14 @@ COMMIT;`;
                     <span className="text-[10px] text-slate-500 uppercase font-bold tracking-wider font-mono mb-3">Интерактивный Предпросмотр</span>
                     
                     {/* Tag rendering container using a realistic retail visual layout */}
-                    <div className="w-full max-w-[210px] bg-white text-black rounded-lg shadow-xl p-3 border border-slate-300 flex flex-col justify-between overflow-hidden aspect-[4/3] select-none">
+                    <div className={`w-full ${printType === "rvad_modern_pro" || printType === "premium_promo" ? "max-w-[360px] aspect-[2.4/1]" : "max-w-[210px] aspect-[4/3]"} bg-white text-black rounded-lg shadow-xl p-3 border border-slate-300 flex flex-col justify-between overflow-hidden select-none`}>
                       
-                      {/* Top ribbon: Store name */}
-                      <div className="text-center border-b border-dashed border-slate-300 pb-1 shrink-0">
-                        <span className="text-[8px] uppercase tracking-wider font-extrabold text-slate-600 block leading-tight truncate">{printStoreName}</span>
-                      </div>
+                      {/* Store header is intentionally omitted from the two reference-inspired layouts. */}
+                      {printType !== 'rvad_modern_pro' && printType !== 'premium_promo' && (
+                        <div className="text-center border-b border-dashed border-slate-300 pb-1 shrink-0">
+                          <span className="text-[8px] uppercase tracking-wider font-extrabold text-slate-600 block leading-tight truncate">{printStoreName}</span>
+                        </div>
+                      )}
 
                       {/* Main Body content by style */}
                       <div className="flex-1 flex flex-col justify-center py-2">
@@ -2905,6 +2907,36 @@ COMMIT;`;
                         {printType === 'mini' && <div className="text-center"><div className="text-[7px] text-slate-500">{editName || selectedEditProduct.name}</div><div className="text-[22px] font-black">{editPriceSell || selectedEditProduct.priceSell} ₽</div></div>}
                         {printType === 'book' && <div className="border-4 border-double border-[#9A7951] bg-[#F7F0DF] text-[#493923] p-2 text-center"><div className="text-[7px]">❦ {printStoreName} ❦</div><div className="border-y border-[#B59A70] my-1 py-1 text-[9px] font-serif font-bold">{editName || selectedEditProduct.name}</div><div className="text-[22px] font-serif font-black">{editPriceSell || selectedEditProduct.priceSell} ₽</div></div>}
                         {printType === 'modern' && <div className="border border-slate-300 rounded-xl p-2 text-left"><div className="bg-sky-600 text-white inline-block px-2 py-0.5 text-[7px] font-black">ЦЕНА СЕГОДНЯ</div><div className="text-[9px] font-semibold">{editName || selectedEditProduct.name}</div><div className="text-[22px] font-black text-sky-700">{editPriceSell || selectedEditProduct.priceSell} ₽</div></div>}
+                        {printType === 'rvad_modern_pro' && (
+                          <div className="relative flex h-full min-h-[112px] w-full flex-col justify-between overflow-hidden rounded-lg border border-blue-200 bg-white p-2 text-left">
+                            <div aria-hidden="true" className="absolute -right-5 -top-7 h-16 w-16 rotate-45 bg-blue-500" />
+                            <div className="relative z-10 min-w-0 pr-5">
+                              <div className="break-words text-[11px] font-extrabold leading-tight text-slate-950">{editName || selectedEditProduct.name}</div>
+                              {showPrintSku && <div className="mt-1 text-[7px] font-semibold text-slate-500">Арт.: {editSku || selectedEditProduct.sku || '—'}</div>}
+                            </div>
+                            <div className="relative z-10 mt-2 flex items-end gap-2">
+                              {showPrintBarcode && <div className="min-w-0 flex-1"><CleanBarcode value={editBarcode || selectedEditProduct.barcode || '4601234567890'} s={{ barcodeHeight: '25px', barcodeText: '7px' }} /></div>}
+                              <div className="shrink-0 rounded-md bg-blue-50 px-2 py-2 text-[18px] font-black leading-none text-slate-950">{editPriceSell || selectedEditProduct.priceSell} ₽</div>
+                            </div>
+                          </div>
+                        )}
+                        {printType === 'premium_promo' && (
+                          <div className="flex h-full min-h-[112px] w-full items-stretch gap-2 rounded-lg border border-slate-200 bg-white p-2 text-left">
+                            <div className="flex w-[22%] shrink-0 items-center justify-center">
+                              {(editImageUrl || selectedEditProduct.imageUrl) ? <img src={editImageUrl || selectedEditProduct.imageUrl} crossOrigin="anonymous" alt="" className="max-h-full max-w-full object-contain" /> : <div className="text-[7px] text-slate-400">Фото нет</div>}
+                            </div>
+                            <div className="flex min-w-0 flex-1 flex-col justify-center">
+                              <div className="break-words text-[10px] font-extrabold leading-tight text-slate-950">{editName || selectedEditProduct.name}</div>
+                              {showPrintSku && <div className="mt-1 text-[7px] text-slate-500">Арт.: {editSku || selectedEditProduct.sku || '—'}</div>}
+                              {showPrintBarcode && <div className="mt-1 min-w-0"><CleanBarcode value={editBarcode || selectedEditProduct.barcode || '4601234567890'} s={{ barcodeHeight: '22px', barcodeText: '6px' }} /></div>}
+                            </div>
+                            <div className="flex w-[27%] shrink-0 flex-col items-center justify-center border-l-2 border-slate-300 pl-2">
+                              <span className="mb-2 rounded-full bg-red-600 px-2 py-1 text-[7px] font-black text-white">{editPromoLabel || selectedEditProduct.promoLabel || 'АКЦИЯ'}</span>
+                              {(Number(editOriginalPriceSell) || Number(selectedEditProduct.originalPriceSell) || 0) > Number(editPriceSell || selectedEditProduct.priceSell) && <span className="text-[7px] font-bold text-slate-500 line-through">{Number(editOriginalPriceSell) || Number(selectedEditProduct.originalPriceSell)} ₽</span>}
+                              <span className="whitespace-nowrap text-[18px] font-black leading-none text-slate-950">{editPriceSell || selectedEditProduct.priceSell} ₽</span>
+                            </div>
+                          </div>
+                        )}
                       </div>
 
  

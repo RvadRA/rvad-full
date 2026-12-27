@@ -3,6 +3,8 @@ import dotenv from 'dotenv';
 import { GoogleGenAI } from "@google/genai";
 import * as XLSX from "xlsx";
 import { requireAuth } from '../middleware/requireAuth';
+import { db } from '../db/connection';
+import { products, customers } from '../db/schema';
 
 const router = Router();
 
@@ -940,8 +942,42 @@ router.post('/ai/cashier/interpret', requireAuth(), async (req, res) => {
     if (!transcript) return res.status(400).json({ error: 'Не удалось распознать фразу. Повторите команду.' });
     if (transcript.length > 1200) return res.status(413).json({ error: 'Команда слишком длинная. Скажите короче.' });
     if (!ai) return res.status(503).json({ error: 'AI Cashier временно недоступен: не настроен Gemini API.' });
-    const products = (Array.isArray(req.body?.products) ? req.body.products : []).slice(0,500).map((p:any)=>({id:String(p?.id||''),name:String(p?.name||'').slice(0,160),barcode:String(p?.barcode||'').slice(0,40),sku:String(p?.sku||'').slice(0,40),saleUnit:String(p?.saleUnit||p?.unit||'шт.').slice(0,40),stock:Number(p?.stock)||0,priceSell:Number(p?.priceSell)||0})).filter((p:any)=>p.id&&p.name);
-    const customers = (Array.isArray(req.body?.customers) ? req.body.customers : []).slice(0,300).map((c:any)=>({id:String(c?.id||''),name:String(c?.name||'').slice(0,160),phone:String(c?.phone||'').slice(0,40)})).filter((c:any)=>c.id&&c.name);
+    // Always load the authoritative catalogue and customer directory from PostgreSQL.
+    // Client-supplied arrays are intentionally not trusted as the source of truth:
+    // they can be stale, empty during initial loading, or incomplete on a PWA device.
+    const [dbProducts, dbCustomers] = await Promise.all([
+      db.select({
+        id: products.id,
+        name: products.name,
+        barcode: products.barcode,
+        sku: products.sku,
+        unit: products.unit,
+        saleUnit: products.saleUnit,
+        stock: products.stock,
+        priceSell: products.priceSell,
+        priceWholesale: products.priceWholesale,
+      }).from(products),
+      db.select({
+        id: customers.id,
+        name: customers.name,
+        phone: customers.phone,
+      }).from(customers),
+    ]);
+    const productCatalog = dbProducts.map((p: any) => ({
+      id: String(p.id),
+      name: String(p.name),
+      barcode: String(p.barcode || ''),
+      sku: String(p.sku || ''),
+      saleUnit: String(p.saleUnit || p.unit || 'шт.'),
+      stock: Number(p.stock) || 0,
+      priceSell: Number(p.priceSell) || 0,
+      priceWholesale: p.priceWholesale == null ? null : Number(p.priceWholesale),
+    }));
+    const customerDirectory = dbCustomers.map((c: any) => ({
+      id: String(c.id),
+      name: String(c.name),
+      phone: String(c.phone || ''),
+    }));
     const cart = (Array.isArray(req.body?.cart) ? req.body.cart : []).slice(0,200).map((row:any)=>({productId:String(row?.productId||''),name:String(row?.name||'').slice(0,160),quantity:Number(row?.quantity)||0,unitPrice:Number(row?.unitPrice)||0,lineTotal:Number(row?.lineTotal)||0}));
     const totals = { subtotal:Number(req.body?.totals?.subtotal)||0, discount:Number(req.body?.totals?.discount)||0, total:Number(req.body?.totals?.total)||0 };
     const prompt = `Ты AI-кассир RetailOS. Определи: это команда изменить чек или обычный вопрос о товарах/текущем чеке?
@@ -964,7 +1000,7 @@ router.post('/ai/cashier/interpret', requireAuth(), async (req, res) => {
     const status=['ok','clarify','not_found','answer'].includes(parsed?.status)?parsed.status:'clarify';
     const message=typeof parsed?.message==='string'?parsed.message.trim().slice(0,500):'Уточните команду.';
     if(status!=='ok')return res.json({intent:status,message,actions:[],items:[],customerId:null,paymentMethod:null});
-    const productIds=new Set(products.map((p:any)=>p.id)),customerIds=new Set(customers.map((c:any)=>c.id));
+    const productIds=new Set(productCatalog.map((p:any)=>p.id)),customerIds=new Set(customerDirectory.map((c:any)=>c.id));
     const actions=Array.isArray(parsed?.actions)?parsed.actions.slice(0,30).flatMap((a:any)=>{
       const type=String(a?.type||'');
       if(type==='add_product'||type==='set_quantity'||type==='change_quantity'){const productId=String(a.productId||''),quantity=Number(a.quantity);const validQuantity=type==='change_quantity'?Number.isSafeInteger(quantity)&&quantity!==0&&Math.abs(quantity)<=1000:Number.isSafeInteger(quantity)&&quantity>0&&quantity<=1000;return productIds.has(productId)&&validQuantity?[{type,productId,quantity}]:[];}

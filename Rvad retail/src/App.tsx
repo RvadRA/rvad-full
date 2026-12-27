@@ -260,6 +260,7 @@ function AppContent() {
   const queryClient = useQueryClient();
   const [jwtToken, setJwtToken] = useState<string | null>(() => apiTokenManager.getToken());
   const [authRequired, setAuthRequired] = useState<boolean>(() => !!currentUserId && !apiTokenManager.getToken());
+  const [authPromptVisible, setAuthPromptVisible] = useState<boolean>(() => !!currentUserId && !apiTokenManager.getToken());
   const [reauthPin, setReauthPin] = useState('');
   const [reauthError, setReauthError] = useState('');
   const [reauthBusy, setReauthBusy] = useState(false);
@@ -468,6 +469,7 @@ function AppContent() {
       // Offline work remains available; server-only actions wait for reconnection.
       setJwtToken(null);
       setAuthRequired(true);
+      setAuthPromptVisible(true);
       setReauthPin('');
       setReauthError('Сервер отклонил сессию. Введите PIN-код, чтобы продолжить синхронизацию.');
     };
@@ -1705,6 +1707,7 @@ function AppContent() {
       localStorage.setItem('retail_current_employee', JSON.stringify(result.employee));
       await putOfflineRecord('retail_current_employee', result.employee);
       setAuthRequired(false);
+      setAuthPromptVisible(false);
       setReauthPin('');
       setReauthError('');
       autoSyncAttemptedRef.current = false;
@@ -2000,16 +2003,24 @@ function AppContent() {
   return (
     <div className={`min-h-screen bg-[#0F1115] font-sans text-slate-200 flex flex-col antialiased selection:bg-blue-600 selection:text-white pb-10 theme-${currentTheme}`}>
 
-      {authRequired && (
-        <div className="fixed top-20 right-4 z-[100] w-[calc(100%-2rem)] max-w-sm">
-          <form onSubmit={(event) => { event.preventDefault(); void handleReauthenticate(); }} className="w-full max-w-sm rounded-2xl border border-amber-500/30 bg-[#171A22] p-6 shadow-2xl">
-            <h2 className="text-lg font-black text-white">Требуется повторная авторизация</h2>
+      {authRequired && authPromptVisible && (
+        <div className="fixed top-20 right-3 left-3 sm:left-auto z-[100] sm:w-[calc(100%-2rem)] sm:max-w-sm max-h-[calc(100dvh-7rem)] overflow-y-auto">
+          <form onSubmit={(event) => { event.preventDefault(); void handleReauthenticate(); }} className="relative w-full rounded-2xl border border-amber-500/30 bg-[#171A22] p-5 sm:p-6 shadow-2xl">
+            <button type="button" onClick={() => setAuthPromptVisible(false)} aria-label="Свернуть окно авторизации" className="absolute right-3 top-3 rounded-lg p-2 text-slate-400 hover:bg-slate-700 hover:text-white">
+              <X className="h-5 w-5" />
+            </button>
+            <h2 className="pr-8 text-lg font-black text-white">Требуется повторная авторизация</h2>
             <p className="mt-2 text-sm text-slate-400">Локальная работа и сохранённые операции доступны. Введите PIN, чтобы возобновить синхронизацию с сервером.</p>
-            <input autoFocus type="password" inputMode="numeric" pattern="[0-9]{4}" maxLength={4} value={reauthPin} onChange={event => setReauthPin(event.target.value.replace(/\D/g, '').slice(0, 4))} className="mt-4 w-full rounded-xl border border-slate-700 bg-[#0F1115] px-4 py-3 text-center text-xl tracking-[0.5em] text-white outline-none focus:border-sky-500" placeholder="••••" aria-label="PIN-код" />
+            <input autoComplete="off" type="password" inputMode="numeric" pattern="[0-9]{4}" maxLength={4} value={reauthPin} onChange={event => setReauthPin(event.target.value.replace(/\D/g, '').slice(0, 4))} className="mt-4 w-full rounded-xl border border-slate-700 bg-[#0F1115] px-4 py-3 text-center text-xl tracking-[0.5em] text-white outline-none focus:border-sky-500" placeholder="••••" aria-label="PIN-код" />
             {reauthError && <p className="mt-3 text-xs text-amber-300">{reauthError}</p>}
             <button type="submit" disabled={reauthPin.length !== 4 || reauthBusy} className="mt-4 w-full rounded-xl bg-sky-600 px-4 py-3 font-bold text-white disabled:opacity-50">{reauthBusy ? 'Проверяем…' : 'Войти и продолжить синхронизацию'}</button>
           </form>
         </div>
+      )}
+      {authRequired && !authPromptVisible && (
+        <button type="button" onClick={() => setAuthPromptVisible(true)} className="fixed right-3 top-20 z-[100] rounded-full border border-amber-500/40 bg-[#171A22] px-4 py-2 text-sm font-bold text-amber-300 shadow-lg">
+          Авторизация требуется · Продолжить
+        </button>
       )}
 
       {/* 1. TOP NAV BAR */}

@@ -37,11 +37,12 @@ router.post('/login', async (req, res) => {
       const empList = await db.select().from(employees).where(
         and(eq(employees.id, employeeId), eq(employees.status, 'ACTIVE'))
       );
-      if (empList.length > 0) {
-        const match = await bcrypt.compare(pin, empList[0].pinHash);
-        if (match) {
-          matchedEmployee = empList[0];
-        }
+      if (empList.length === 0) {
+        return res.status(409).json({ error: 'Сохранённый профиль сотрудника больше не найден или неактивен. Выйдите из старой сессии и выберите актуальный профиль.' });
+      }
+      const match = await bcrypt.compare(pin, empList[0].pinHash);
+      if (match) {
+        matchedEmployee = empList[0];
       }
     } else {
       const activeEmployees = await db.select().from(employees).where(eq(employees.status, 'ACTIVE'));

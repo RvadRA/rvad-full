@@ -82,6 +82,7 @@ export default function RealtimeCashier({ open, cashierName, onClose, onCommand 
   const commandInFlightRef = useRef(false);
   const inputTranscriptRef = useRef('');
   const toolCallReceivedRef = useRef(false);
+  const suppressGeminiReplyRef = useRef(false);
   const sessionReadyRef = useRef(false);
   const mountedRef = useRef(true);
   const setupTimeoutRef = useRef<number | null>(null);
@@ -117,6 +118,7 @@ export default function RealtimeCashier({ open, cashierName, onClose, onCommand 
     commandInFlightRef.current = false;
     inputTranscriptRef.current = '';
     toolCallReceivedRef.current = false;
+    suppressGeminiReplyRef.current = false;
     sessionReadyRef.current = false;
   };
 
@@ -206,7 +208,7 @@ export default function RealtimeCashier({ open, cashierName, onClose, onCommand 
         setLastTranscript((current) => (current + content.inputTranscription.text).slice(-300));
         setPhase('thinking');
       }
-      if (content.outputTranscription?.text) {
+      if (content.outputTranscription?.text && !suppressGeminiReplyRef.current) {
         setAssistantText((current) => (current + content.outputTranscription.text).slice(-600));
         setPhase('speaking');
       }
@@ -215,10 +217,11 @@ export default function RealtimeCashier({ open, cashierName, onClose, onCommand 
         setPhase('listening');
       }
       for (const part of content.modelTurn?.parts || []) {
-        if (part.inlineData?.mimeType?.startsWith('audio/pcm') && part.inlineData.data) playPcm(part.inlineData.data);
-        if (part.text) setAssistantText((current) => (current + part.text).slice(-600));
+        if (!suppressGeminiReplyRef.current && part.inlineData?.mimeType?.startsWith('audio/pcm') && part.inlineData.data) playPcm(part.inlineData.data);
+        if (!suppressGeminiReplyRef.current && part.text) setAssistantText((current) => (current + part.text).slice(-600));
       }
       if (content.turnComplete) {
+        if (suppressGeminiReplyRef.current) suppressGeminiReplyRef.current = false;
         const transcript = inputTranscriptRef.current.trim();
         if (transcript && !toolCallReceivedRef.current && !commandInFlightRef.current) {
           commandInFlightRef.current = true;
@@ -266,6 +269,7 @@ export default function RealtimeCashier({ open, cashierName, onClose, onCommand 
         } finally {
           commandInFlightRef.current = false;
         }
+        suppressGeminiReplyRef.current = true;
         speakAuthoritativeResult(result);
         send({ toolResponse: { functionResponses: [{ name: call.name, id: call.id, response: { result } }] } });
       }

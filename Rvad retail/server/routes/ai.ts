@@ -989,7 +989,7 @@ router.post('/ai/cashier/interpret', requireAuth(), async (req, res) => {
       const formatRub = (value: number) => new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 2 }).format(value);
       const lines = cart.map((row: any, index: number) => `${index + 1}. ${row.name} — ${row.quantity} × ${formatRub(row.unitPrice)} ₽ = ${formatRub(row.lineTotal)} ₽`);
       const message = cart.length
-        ? `В текущем чеке ${cart.length} ${cart.length === 1 ? 'позиция' : 'позиций'}.\\n${lines.join('\\n')}\\nИтого к оплате: ${formatRub(totals.total)} ₽.`
+        ? `В текущем чеке ${cart.length} ${cart.length === 1 ? 'позиция' : 'позиций'}.\n${lines.join('\n')}\nИтого к оплате: ${formatRub(totals.total)} ₽.`
         : `Текущая корзина действительно пуста. Итого: ${formatRub(totals.total)} ₽.`;
       return res.json({ intent: 'answer', message, actions: [], items: [], customerId: null, paymentMethod: null });
     }

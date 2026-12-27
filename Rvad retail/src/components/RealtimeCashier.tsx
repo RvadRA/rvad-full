@@ -351,7 +351,7 @@ export default function RealtimeCashier({ open, cashierName, onClose, onCommand 
         socket.send(JSON.stringify({
           setup: {
             model: `models/${credentials.model}`,
-            generationConfig: { responseModalities: ['TEXT'] },
+            generationConfig: { responseModalities: ['AUDIO'] },
             inputAudioTranscription: {},
             outputAudioTranscription: {},
             realtimeInputConfig: { automaticActivityDetection: { disabled: false } },

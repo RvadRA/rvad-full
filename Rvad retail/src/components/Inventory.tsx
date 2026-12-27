@@ -3340,7 +3340,7 @@ COMMIT;`;
                 border: none !important; box-shadow: none !important; background: #ffffff !important; overflow: visible !important;
               }
               .price-tag-item { break-inside: avoid !important; page-break-inside: avoid !important; }
-              ${printerProfile === 'a4' ? '' : '.price-tag-item { break-after: page !important; page-break-after: always !important; }'}
+              ${printerProfile === 'a4' ? '' : '.price-tag-item:not(:last-child) { break-after: page !important; page-break-after: always !important; }'}
               .break-inside-avoid {
                 break-inside: avoid !important;
                 page-break-inside: avoid !important;
@@ -3530,14 +3530,14 @@ COMMIT;`;
                 className="grid justify-items-center justify-center print:gap-4 print:p-0"
                 style={{
                   display: 'grid',
-                  gridTemplateColumns: `repeat(${printColumns}, minmax(0, 1fr))`,
+                  gridTemplateColumns: printerProfile === 'a4' ? `repeat(${printColumns}, minmax(0, 1fr))` : '1fr',
                   width: '100%',
-                  gap: '4mm',
-                  padding: '10mm'
+                  gap: printerProfile === 'a4' ? '4mm' : '0',
+                  padding: printerProfile === 'a4' ? '10mm' : '0'
                 }}
               >
               {Array.from({ length: printCopies }).map((_, i) => {
-                const s = getAdaptiveStyles(printColumns);
+                const s = getAdaptiveStyles(printerProfile === 'a4' ? printColumns : 1);
                 let barScale = 1;
                 if (printColumns === 1) barScale = 2.4;
                 else if (printColumns === 2) barScale = 1.6;

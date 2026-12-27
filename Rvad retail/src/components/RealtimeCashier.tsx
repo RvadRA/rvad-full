@@ -82,7 +82,6 @@ export default function RealtimeCashier({ open, cashierName, onClose, onCommand 
   const commandInFlightRef = useRef(false);
   const inputTranscriptRef = useRef('');
   const toolCallReceivedRef = useRef(false);
-  const suppressGeminiReplyRef = useRef(false);
   const sessionReadyRef = useRef(false);
   const mountedRef = useRef(true);
   const setupTimeoutRef = useRef<number | null>(null);
@@ -118,7 +117,6 @@ export default function RealtimeCashier({ open, cashierName, onClose, onCommand 
     commandInFlightRef.current = false;
     inputTranscriptRef.current = '';
     toolCallReceivedRef.current = false;
-    suppressGeminiReplyRef.current = false;
     sessionReadyRef.current = false;
   };
 
@@ -141,37 +139,6 @@ export default function RealtimeCashier({ open, cashierName, onClose, onCommand 
   const send = (payload: Record<string, unknown>) => {
     const socket = socketRef.current;
     if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(payload));
-  };
-
-  const speakAuthoritativeResult = (message: string): boolean => {
-    if (typeof window === 'undefined' || !('speechSynthesis' in window) || typeof SpeechSynthesisUtterance === 'undefined' || !message.trim()) {
-      addDiagnostic('POS_TTS_UNAVAILABLE', 'Браузер не предоставляет SpeechSynthesis; разрешаю голосовой ответ Gemini');
-      return false;
-    }
-    // Speak the exact POS result; record actual browser speech lifecycle for diagnostics.
-    try {
-      window.speechSynthesis.cancel();
-      const utterance = new SpeechSynthesisUtterance(message);
-      utterance.lang = 'ru-RU';
-      utterance.rate = 1;
-      utterance.onstart = () => addDiagnostic('POS_TTS_STARTED', message.slice(0, 180));
-      utterance.onend = () => {
-        addDiagnostic('POS_TTS_FINISHED', 'Браузер завершил произнесение результата POS');
-        setPhase('listening');
-      };
-      utterance.onerror = (event: SpeechSynthesisErrorEvent) => {
-        addDiagnostic('POS_TTS_ERROR', String(event.error || 'unknown'));
-        suppressGeminiReplyRef.current = false;
-      };
-      window.speechSynthesis.speak(utterance);
-      setAssistantText(message.slice(-600));
-      setPhase('speaking');
-      addDiagnostic('POS_TTS_QUEUED', message.slice(0, 300));
-      return true;
-    } catch (error: any) {
-      addDiagnostic('POS_TTS_EXCEPTION', error?.message || String(error));
-      return false;
-    }
   };
 
   const playPcm = (base64: string) => {
@@ -225,7 +192,7 @@ export default function RealtimeCashier({ open, cashierName, onClose, onCommand 
         setLastTranscript((current) => (current + content.inputTranscription.text).slice(-300));
         setPhase('thinking');
       }
-      if (content.outputTranscription?.text && !suppressGeminiReplyRef.current) {
+      if (content.outputTranscription?.text) {
         setAssistantText((current) => (current + content.outputTranscription.text).slice(-600));
         setPhase('speaking');
       }
@@ -234,15 +201,12 @@ export default function RealtimeCashier({ open, cashierName, onClose, onCommand 
         setPhase('listening');
       }
       for (const part of content.modelTurn?.parts || []) {
-        if (!suppressGeminiReplyRef.current && part.inlineData?.mimeType?.startsWith('audio/pcm') && part.inlineData.data) playPcm(part.inlineData.data);
-        // Gemini text is diagnostic/model narration, not an authoritative POS result.
-        // Never speak it: only speak the exact response returned by the POS command handler.
-        if (!suppressGeminiReplyRef.current && part.text) {
+        if (part.inlineData?.mimeType?.startsWith('audio/pcm') && part.inlineData.data) playPcm(part.inlineData.data);
+        if (part.text) {
           setAssistantText((current) => (current + part.text).slice(-600));
         }
       }
       if (content.turnComplete) {
-        if (suppressGeminiReplyRef.current) suppressGeminiReplyRef.current = false;
         const transcript = inputTranscriptRef.current.trim();
         if (transcript && !toolCallReceivedRef.current && !commandInFlightRef.current) {
           commandInFlightRef.current = true;
@@ -251,8 +215,11 @@ export default function RealtimeCashier({ open, cashierName, onClose, onCommand 
           setPhase('thinking');
           try {
             const result = await onCommandRef.current(transcript);
-            speakAuthoritativeResult(result);
             addDiagnostic('POS_FALLBACK_RESULT', result.slice(0, 300));
+            // Gemini did not call the tool itself. Feed the authoritative POS result
+            // back into the same Live session and ask Gemini to speak it in its own voice.
+            send({ clientContent: { turns: [{ role: 'user', parts: [{ text: `Результат POS для последнего запроса (это достоверные данные кассы):\\n${result}\\nОтветь кассиру кратко и естественно по-русски, озвучь именно этот результат своим голосом. Не добавляй фактов и не утверждай ничего сверх результата POS.` }] }], turnComplete: true } });
+            setPhase('thinking');
           } catch (fallbackError: any) {
             const messageText = fallbackError?.message || 'Не удалось обработать команду в POS.';
             setAssistantText(messageText);
@@ -290,9 +257,11 @@ export default function RealtimeCashier({ open, cashierName, onClose, onCommand 
         } finally {
           commandInFlightRef.current = false;
         }
-        const localSpeechQueued = speakAuthoritativeResult(result);
-        suppressGeminiReplyRef.current = localSpeechQueued;
+        // Only Gemini Live speaks. Return the POS result as a tool response and
+        // let Gemini generate the audible confirmation in its configured voice.
+        addDiagnostic('POS_TOOL_RESPONSE_SENT', result.slice(0, 300));
         send({ toolResponse: { functionResponses: [{ name: call.name, id: call.id, response: { result } }] } });
+        setPhase('thinking');
       }
     }
 
@@ -361,7 +330,7 @@ export default function RealtimeCashier({ open, cashierName, onClose, onCommand 
                 'Сразу после подключения поздоровайся первым: «Здравствуйте! Я AI-кассир RetailOS. Я вас слушаю. Назовите товар или задайте вопрос».',
                 'Поддерживай непрерывный разговор. Не проси повторно нажимать микрофон после каждой фразы.',
                 'Для ЛЮБОЙ содержательной фразы пользователя вызывай cashier_command с точной фразой: команды добавления/изменения товаров, вопросы о цене, остатках, количестве, составе и общей сумме текущего чека, предварительные расчёты, вопросы клиента и уточнения. Не отвечай на вопросы о каталоге или чеке самостоятельно — инструмент вернёт проверенные данные. Вопрос о цене/остатке/сумме не является командой добавления товара. Если пользователь просто здоровается или говорит не по делу, отвечай естественно без инструмента.',
-                'После ответа cashier_command обязательно вслух повтори кассиру точное подтверждение из результата: полное название выбранного товара и количество/единицу. Если инструмент попросил уточнение, задай этот вопрос и не добавляй товар. Не утверждай, что действие выполнено до результата инструмента. Не проводи оплату и не завершай продажу. Очистка корзины требует подтверждения.',
+                'После ответа cashier_command дождись toolResponse и САМ произнеси результат своим голосом Gemini Live. Повтори точное подтверждение POS: полное название выбранного товара и количество/единицу. Если POS попросил уточнение, задай этот вопрос и не добавляй товар. Не утверждай, что действие выполнено до результата инструмента. Не проводи оплату и не завершай продажу. Очистка корзины требует подтверждения. Никогда не используй голос браузера или отдельный TTS.',
                 'Не выдумывай остатки, цены или данные каталога.'
               ].join(' ') }]
             },

@@ -50,33 +50,30 @@ export const apiTokenManager = {
 
 async function apiRequest<T>(path: string, options: RequestInit = {}): Promise<T> {
   const headers = new Headers(options.headers || {});
-  
-  if (jwtToken) {
-    headers.set('Authorization', `Bearer ${jwtToken}`);
-  }
-  
+
+  if (jwtToken) headers.set('Authorization', `Bearer ${jwtToken}`);
   if (!headers.has('Content-Type') && !(options.body instanceof FormData)) {
     headers.set('Content-Type', 'application/json');
   }
 
-  const response = await fetch(path, {
-    ...options,
-    headers
-  });
-
-  if (response.status === 401) {
-    apiTokenManager.setToken(null);
-    window.dispatchEvent(new Event('api-unauthorized'));
-    throw new ApiError('Unauthorized', 401);
-  }
-
+  const response = await fetch(path, { ...options, headers });
   let data: any = null;
   const contentType = response.headers.get('content-type');
   if (contentType && contentType.includes('application/json')) {
     data = await response.json().catch(() => null);
   } else {
-    const text = await response.text().catch(() => '');
-    data = text ? { message: text } : {};
+    const responseText = await response.text().catch(() => '');
+    data = responseText ? { message: responseText } : {};
+  }
+
+  if (response.status === 401) {
+    // A failed PIN login is not an expired-session event. Preserve its real
+    // server message instead of recursively raising the re-authentication UI.
+    if (path !== '/api/auth/login') {
+      apiTokenManager.setToken(null);
+      window.dispatchEvent(new Event('api-unauthorized'));
+    }
+    throw new ApiError(data?.error || data?.description || data?.message || 'Unauthorized', 401);
   }
 
   if (!response.ok) {

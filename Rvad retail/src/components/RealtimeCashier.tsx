@@ -143,18 +143,35 @@ export default function RealtimeCashier({ open, cashierName, onClose, onCommand 
     if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(payload));
   };
 
-  const speakAuthoritativeResult = (message: string) => {
-    if (typeof window === 'undefined' || !('speechSynthesis' in window) || !message.trim()) return;
-    // POS result is the source of truth. Speak it directly instead of relying on
-    // Gemini to paraphrase a tool response (which can contradict the visible text).
-    window.speechSynthesis.cancel();
-    const utterance = new SpeechSynthesisUtterance(message);
-    utterance.lang = 'ru-RU';
-    utterance.rate = 1;
-    window.speechSynthesis.speak(utterance);
-    setAssistantText(message.slice(-600));
-    setPhase('speaking');
-    addDiagnostic('POS_RESULT_SPOKEN', message.slice(0, 300));
+  const speakAuthoritativeResult = (message: string): boolean => {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window) || typeof SpeechSynthesisUtterance === 'undefined' || !message.trim()) {
+      addDiagnostic('POS_TTS_UNAVAILABLE', 'Браузер не предоставляет SpeechSynthesis; разрешаю голосовой ответ Gemini');
+      return false;
+    }
+    // Speak the exact POS result; record actual browser speech lifecycle for diagnostics.
+    try {
+      window.speechSynthesis.cancel();
+      const utterance = new SpeechSynthesisUtterance(message);
+      utterance.lang = 'ru-RU';
+      utterance.rate = 1;
+      utterance.onstart = () => addDiagnostic('POS_TTS_STARTED', message.slice(0, 180));
+      utterance.onend = () => {
+        addDiagnostic('POS_TTS_FINISHED', 'Браузер завершил произнесение результата POS');
+        setPhase('listening');
+      };
+      utterance.onerror = (event: SpeechSynthesisErrorEvent) => {
+        addDiagnostic('POS_TTS_ERROR', String(event.error || 'unknown'));
+        suppressGeminiReplyRef.current = false;
+      };
+      window.speechSynthesis.speak(utterance);
+      setAssistantText(message.slice(-600));
+      setPhase('speaking');
+      addDiagnostic('POS_TTS_QUEUED', message.slice(0, 300));
+      return true;
+    } catch (error: any) {
+      addDiagnostic('POS_TTS_EXCEPTION', error?.message || String(error));
+      return false;
+    }
   };
 
   const playPcm = (base64: string) => {
@@ -269,8 +286,8 @@ export default function RealtimeCashier({ open, cashierName, onClose, onCommand 
         } finally {
           commandInFlightRef.current = false;
         }
-        suppressGeminiReplyRef.current = true;
-        speakAuthoritativeResult(result);
+        const localSpeechQueued = speakAuthoritativeResult(result);
+        suppressGeminiReplyRef.current = localSpeechQueued;
         send({ toolResponse: { functionResponses: [{ name: call.name, id: call.id, response: { result } }] } });
       }
     }

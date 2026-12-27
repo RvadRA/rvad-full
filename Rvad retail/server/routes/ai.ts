@@ -940,99 +940,37 @@ router.post('/ai/cashier/interpret', requireAuth(), async (req, res) => {
     if (!transcript) return res.status(400).json({ error: 'Не удалось распознать фразу. Повторите команду.' });
     if (transcript.length > 1200) return res.status(413).json({ error: 'Команда слишком длинная. Скажите короче.' });
     if (!ai) return res.status(503).json({ error: 'AI Cashier временно недоступен: не настроен Gemini API.' });
-
-    const productsInput = Array.isArray(req.body?.products) ? req.body.products : [];
-    const customersInput = Array.isArray(req.body?.customers) ? req.body.customers : [];
-    const products = productsInput.slice(0, 500).map((p: any) => ({
-      id: String(p?.id || ''),
-      name: String(p?.name || '').slice(0, 160),
-      barcode: String(p?.barcode || '').slice(0, 40),
-      sku: String(p?.sku || '').slice(0, 40),
-      saleUnit: String(p?.saleUnit || p?.unit || 'шт.').slice(0, 40),
-      stock: Number.isFinite(Number(p?.stock)) ? Number(p.stock) : 0,
-      priceSell: Number.isFinite(Number(p?.priceSell)) ? Number(p.priceSell) : 0,
-      priceWholesale: Number.isFinite(Number(p?.priceWholesale)) ? Number(p.priceWholesale) : null,
-    })).filter((p: any) => p.id && p.name);
-    const customers = customersInput.slice(0, 300).map((c: any) => ({
-      id: String(c?.id || ''),
-      name: String(c?.name || '').slice(0, 160),
-      phone: String(c?.phone || '').slice(0, 40),
-    })).filter((c: any) => c.id && c.name);
-
-    const prompt = `Ты — русскоязычный голосовой помощник кассира POS-системы RetailOS.
-Понимай естественную разговорную русскую речь, исправляй очевидные ошибки распознавания речи, учитывай контекст магазина.
-Никогда не выдумывай товары, покупателей, цены, остатки, ID или факты. Используй ТОЛЬКО переданные списки.
-Ты НЕ выполняешь продажу, НЕ принимаешь оплату и НЕ изменяешь базу данных. Возвращай только предложение действия.
-Если фраза неоднозначна, не угадывай: intent="clarify", задай один короткий уточняющий вопрос.
-Если товар не найден, intent="not_found". Если запрос информационный или не относится к доступным действиям, intent="answer".
-Поддерживаемые intent:
-- "add_products": добавить один или несколько однозначно найденных товаров; items содержит productId и quantity.
-- "select_customer": выбрать однозначно найденного покупателя; customerId.
-- "set_payment_method": предложить CASH, CARD или DEBT; paymentMethod.
-- "clear_cart": очистить текущую корзину (требует подтверждения на стороне POS).
-- "answer": обычный короткий ответ.
-- "clarify": вопрос для уточнения.
-- "not_found": товар/покупатель не найден.
-Количество должно быть положительным целым числом. Не включай товар, если уверенность недостаточна или совпадений несколько.
-Ответ строго JSON:
-{"intent":"add_products|select_customer|set_payment_method|clear_cart|answer|clarify|not_found","message":"короткий естественный ответ на русском","items":[{"productId":"ID из каталога","quantity":1}],"customerId":null,"paymentMethod":null}
-Для intent, не использующих поле, верни пустой массив или null.
+    const products = (Array.isArray(req.body?.products) ? req.body.products : []).slice(0,500).map((p:any)=>({id:String(p?.id||''),name:String(p?.name||'').slice(0,160),barcode:String(p?.barcode||'').slice(0,40),sku:String(p?.sku||'').slice(0,40),saleUnit:String(p?.saleUnit||p?.unit||'шт.').slice(0,40),stock:Number(p?.stock)||0,priceSell:Number(p?.priceSell)||0})).filter((p:any)=>p.id&&p.name);
+    const customers = (Array.isArray(req.body?.customers) ? req.body.customers : []).slice(0,300).map((c:any)=>({id:String(c?.id||''),name:String(c?.name||'').slice(0,160),phone:String(c?.phone||'').slice(0,40)})).filter((c:any)=>c.id&&c.name);
+    const prompt = `Ты AI-кассир RetailOS. Разбери всю фразу на массив действий. Исправляй очевидные ASR-ошибки по контексту.
+Используй только каталог и покупателей. Не выдумывай ID. При нескольких похожих товарах/покупателях, неясном количестве или неоднозначности верни status=clarify и пустые actions, задай короткий вопрос и покажи варианты (название, артикул).
+Поддерживаемые типы: add_product (прибавить количество), set_quantity (установить итоговое количество), remove_product (удалить), select_customer, set_payment_method (CASH/CARD/DEBT), clear_cart.
+Можно вернуть несколько действий в одной фразе, включая товары и покупателя. Не называй действие выполненным до ответа POS.
+Не выполняй оплату/продажу. Очистка корзины требует подтверждения в интерфейсе.
+Верни только JSON: {"status":"ok|clarify|not_found|answer","message":"короткий ответ","actions":[{"type":"add_product|set_quantity|remove_product","productId":"ID","quantity":1},{"type":"select_customer","customerId":"ID"},{"type":"set_payment_method","paymentMethod":"CASH|CARD|DEBT"},{"type":"clear_cart"}]}
+Количество — целое 1..1000. Добавление без количества допускается только при явном "по одному/одна штука", иначе спроси.
 Каталог: ${JSON.stringify(products)}
 Покупатели: ${JSON.stringify(customers)}
-Фраза кассира: ${JSON.stringify(transcript)}`;
-
-    const response = await generateContentWithRetry(ai, {
-      model: "gemini-3.5-flash",
-      contents: prompt,
-      config: { responseMimeType: "application/json" },
-    });
-    const raw = String(response.text || '').trim();
-    let parsed: any;
-    try {
-      parsed = JSON.parse(raw);
-    } catch {
-      const start = raw.indexOf('{');
-      const end = raw.lastIndexOf('}');
-      if (start < 0 || end <= start) throw new Error('ИИ вернул некорректный ответ.');
-      parsed = JSON.parse(raw.slice(start, end + 1));
-    }
-
-    const allowedIntents = new Set(['add_products', 'select_customer', 'set_payment_method', 'clear_cart', 'answer', 'clarify', 'not_found']);
-    const intent = allowedIntents.has(parsed?.intent) ? parsed.intent : 'clarify';
-    const message = typeof parsed?.message === 'string' ? parsed.message.trim().slice(0, 500) : 'Уточните, пожалуйста, что нужно сделать.';
-    const productById = new Map(products.map((p: any) => [p.id, p]));
-    const customerIds = new Set(customers.map((c: any) => c.id));
-
-    let items: Array<{ productId: string; quantity: number }> = [];
-    if (intent === 'add_products' && Array.isArray(parsed?.items)) {
-      items = parsed.items.slice(0, 20).flatMap((item: any) => {
-        const productId = String(item?.productId || '');
-        const quantity = Number(item?.quantity);
-        const product = productById.get(productId);
-        if (!product || !Number.isSafeInteger(quantity) || quantity < 1 || quantity > 1000) return [];
-        return [{ productId, quantity }];
-      });
-    }
-    const customerId = intent === 'select_customer' && customerIds.has(String(parsed?.customerId || ''))
-      ? String(parsed.customerId) : null;
-    const paymentMethod = intent === 'set_payment_method' && ['CASH', 'CARD', 'DEBT'].includes(parsed?.paymentMethod)
-      ? parsed.paymentMethod : null;
-
-    // Downgrade malformed model proposals to clarification; never forward unvalidated identifiers.
-    const valid = intent !== 'add_products' || items.length > 0;
-    const validCustomer = intent !== 'select_customer' || customerId !== null;
-    const validPayment = intent !== 'set_payment_method' || paymentMethod !== null;
-    return res.json({
-      intent: valid && validCustomer && validPayment ? intent : 'clarify',
-      message: valid && validCustomer && validPayment ? message : 'Не смог однозначно определить действие. Уточните, пожалуйста.',
-      items: valid && validCustomer && validPayment ? items : [],
-      customerId: valid && validCustomer && validPayment ? customerId : null,
-      paymentMethod: valid && validCustomer && validPayment ? paymentMethod : null,
-    });
-  } catch (error: any) {
-    console.error('AI Cashier interpretation failed:', error);
-    return res.status(502).json({ error: 'Не удалось обработать команду. Попробуйте ещё раз.' });
-  }
+Фраза: ${JSON.stringify(transcript)}`;
+    const response = await generateContentWithRetry(ai,{model:"gemini-3.5-flash",contents:prompt,config:{responseMimeType:"application/json"}});
+    const raw=String(response.text||'').trim(); let parsed:any;
+    try{parsed=JSON.parse(raw);}catch{const start=raw.indexOf('{'),end=raw.lastIndexOf('}');if(start<0||end<=start)throw new Error('ИИ вернул некорректный ответ.');parsed=JSON.parse(raw.slice(start,end+1));}
+    const status=['ok','clarify','not_found','answer'].includes(parsed?.status)?parsed.status:'clarify';
+    const message=typeof parsed?.message==='string'?parsed.message.trim().slice(0,500):'Уточните команду.';
+    if(status!=='ok')return res.json({intent:status,message,actions:[],items:[],customerId:null,paymentMethod:null});
+    const productIds=new Set(products.map((p:any)=>p.id)),customerIds=new Set(customers.map((c:any)=>c.id));
+    const actions=Array.isArray(parsed?.actions)?parsed.actions.slice(0,30).flatMap((a:any)=>{
+      const type=String(a?.type||'');
+      if(type==='add_product'||type==='set_quantity'){const productId=String(a.productId||''),quantity=Number(a.quantity);return productIds.has(productId)&&Number.isSafeInteger(quantity)&&quantity>0&&quantity<=1000?[{type,productId,quantity}]:[];}
+      if(type==='remove_product'){const productId=String(a.productId||'');return productIds.has(productId)?[{type,productId}]:[];}
+      if(type==='select_customer'){const customerId=String(a.customerId||'');return customerIds.has(customerId)?[{type,customerId}]:[];}
+      if(type==='set_payment_method')return ['CASH','CARD','DEBT'].includes(a.paymentMethod)?[{type,paymentMethod:a.paymentMethod}]:[];
+      if(type==='clear_cart')return [{type}];
+      return [];
+    }):[];
+    if(!actions.length||actions.length!==parsed.actions.length)return res.json({intent:'clarify',message:'Не удалось безопасно проверить все действия. Уточните команду; корзина не изменена.',actions:[],items:[],customerId:null,paymentMethod:null});
+    return res.json({intent:'execute_actions',message,actions,items:[],customerId:null,paymentMethod:null});
+  } catch(error:any){console.error('AI Cashier interpretation failed:',error);return res.status(502).json({error:'Не удалось обработать команду. Попробуйте ещё раз.'});}
 });
 
 

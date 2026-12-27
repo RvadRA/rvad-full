@@ -49,6 +49,10 @@ export default function POS({ products, customers, sales, isOnline, onAddTransac
   const [scannerFeedback, setScannerFeedback] = useState<string>('');
 
   const [toastData, setToastData] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
+  type AiHistoryEntry = { id: string; timestamp: string; transcript: string; result: string; status: 'success' | 'clarify' | 'error' };
+  const [showAiHistory, setShowAiHistory] = useState(false);
+  const [aiHistory, setAiHistory] = useState<AiHistoryEntry[]>(() => { try { return JSON.parse(localStorage.getItem('retailos-ai-cashier-history') || '[]').slice(0, 100); } catch { return []; } });
+  const saveAiHistory = (entry: AiHistoryEntry) => setAiHistory(current => { const next = [entry, ...current].slice(0, 100); try { localStorage.setItem('retailos-ai-cashier-history', JSON.stringify(next)); } catch (error) { console.warn('AI history storage failed', error); } return next; });
 
   const showToast = (message: string, type: 'success' | 'error' = 'success') => {
     setToastData({ message, type });
@@ -845,54 +849,53 @@ export default function POS({ products, customers, sales, isOnline, onAddTransac
     return { success: false, message: `${matched.name}: нет доступного остатка` };
   };
 
-  // Realtime voice cashier delegates every POS mutation to the existing validated command endpoint.
   const processAiCashierTranscript = async (transcript: string): Promise<string> => {
     const phrase = transcript.trim();
     if (!phrase) return 'Не удалось распознать фразу. Повторите, пожалуйста.';
+    const finish = (result: string, status: AiHistoryEntry['status'] = 'success') => { saveAiHistory({ id: `ai-${Date.now()}-${Math.random().toString(36).slice(2,7)}`, timestamp: new Date().toISOString(), transcript: phrase, result, status }); return result; };
     try {
       const result = await api.ai.interpretCashierCommand({
         transcript: phrase,
-        products: products.map(({ id, name, barcode, sku, unit, saleUnit, stock, priceSell, priceWholesale }) =>
-          ({ id, name, barcode, sku, unit, saleUnit, stock, priceSell, priceWholesale })),
+        products: products.map(({ id, name, barcode, sku, unit, saleUnit, stock, priceSell, priceWholesale }) => ({ id, name, barcode, sku, unit, saleUnit, stock, priceSell, priceWholesale })),
         customers: customers.map(({ id, name, phone }) => ({ id, name, phone })),
       });
-      if (result.intent === 'add_products' && result.items.length) {
-        const requested = result.items.map(item => ({ product: products.find(p => p.id === item.productId), quantity: item.quantity }));
-        if (requested.some(item => !item.product || item.quantity < 1)) return 'Не удалось проверить товар. Повторите команду.';
-        const hasInsufficientStock = requested.some(item => {
-          const currentQuantity = cart.find(row => row.product.id === item.product!.id)?.quantity || 0;
-          return currentQuantity + item.quantity > availableSaleUnits(item.product!);
-        });
+      if (result.intent === 'clarify' || result.intent === 'not_found') return finish(result.message, 'clarify');
+      if (result.intent === 'answer') return finish(result.message);
+      if (result.actions?.length) {
+        const productActions = result.actions.filter(a => ['add_product','set_quantity','remove_product'].includes(a.type));
+        for (const action of productActions) {
+          const product = products.find(p => p.id === action.productId);
+          if (!product) return finish('Товар не найден в текущем каталоге. Уточните название.', 'clarify');
+          const current = cart.find(row => row.product.id === product.id)?.quantity || 0;
+          const target = action.type === 'add_product' ? current + (action.quantity || 0) : action.type === 'set_quantity' ? (action.quantity || 0) : 0;
+          if (target > availableSaleUnits(product)) return finish(`Недостаточно остатка товара «${product.name}». Корзина не изменена.`, 'clarify');
+        }
         setCart(prev => {
-          const next = [...prev];
-          for (const item of requested) {
-            const product = item.product!;
-            const existingIndex = next.findIndex(row => row.product.id === product.id);
-            const currentQuantity = existingIndex >= 0 ? next[existingIndex].quantity : 0;
-            if (currentQuantity + item.quantity > availableSaleUnits(product)) continue;
-            if (existingIndex >= 0) next[existingIndex] = { ...next[existingIndex], quantity: currentQuantity + item.quantity };
-            else next.push({ product, quantity: item.quantity, discountPercent: 0, customPrice: undefined });
+          let next = [...prev];
+          for (const action of productActions) {
+            const product = products.find(p => p.id === action.productId)!;
+            const index = next.findIndex(row => row.product.id === product.id);
+            if (action.type === 'remove_product') { next = next.filter(row => row.product.id !== product.id); continue; }
+            const quantity = action.type === 'add_product' ? (index >= 0 ? next[index].quantity : 0) + (action.quantity || 1) : (action.quantity || 1);
+            if (index >= 0) next[index] = { ...next[index], quantity }; else next.push({ product, quantity, discountPercent: 0, customPrice: undefined });
           }
           return next;
         });
-        return hasInsufficientStock ? 'Часть товаров не добавлена: проверьте остатки.' : result.message;
+        for (const action of result.actions) {
+          if (action.type === 'select_customer' && action.customerId) {
+            const customer = customers.find(c => c.id === action.customerId);
+            if (!customer) return finish('Покупатель не найден. Уточните имя.', 'clarify');
+            setSelectedCustomerId(customer.id); setClientSearch(customer.name); setShowClientDropdown(false);
+          } else if (action.type === 'set_payment_method' && action.paymentMethod) setPaymentMethod(action.paymentMethod);
+          else if (action.type === 'clear_cart') {
+            if (window.confirm('Очистить текущую корзину?')) setCart([]);
+            else return finish('Хорошо, корзину не меняю.');
+          }
+        }
+        return finish(result.message || 'Команда выполнена. Проверьте корзину перед продажей.');
       }
-      if (result.intent === 'select_customer' && result.customerId) {
-        const customer = customers.find(item => item.id === result.customerId);
-        if (!customer) return 'Покупатель больше не найден.';
-        setSelectedCustomerId(customer.id);
-        setClientSearch(customer.name);
-        setShowClientDropdown(false);
-      } else if (result.intent === 'set_payment_method' && result.paymentMethod) {
-        setPaymentMethod(result.paymentMethod);
-      } else if (result.intent === 'clear_cart') {
-        if (window.confirm('Очистить текущую корзину?')) setCart([]);
-        else return 'Хорошо, корзину не меняю.';
-      }
-      return result.message;
-    } catch (error: any) {
-      return error?.message || 'AI-кассир сейчас недоступен. Попробуйте ещё раз.';
-    }
+      return finish(result.message || 'Не удалось определить действие. Повторите команду.', 'clarify');
+    } catch (error: any) { return finish(error?.message || 'AI-кассир сейчас недоступен.', 'error'); }
   };
 
   // Camera scanning is handled in real-time by the BarcodeScanner modal
@@ -1092,10 +1095,8 @@ export default function POS({ products, customers, sales, isOnline, onAddTransac
               )}
             </button>
 
-            <button onClick={() => setShowAiCashierDialog(true)} className="p-1.5 rounded-xl border flex items-center justify-center gap-1.5 font-bold font-mono transition active:scale-95 cursor-pointer bg-cyan-950/30 border-cyan-500/30 text-cyan-300 hover:bg-cyan-950/50" title="Открыть голосовой диалог с AI-кассиром">
-              <Mic className="w-3.5 h-3.5" />
-              <span className="text-[10px] uppercase tracking-wider">AI-кассир</span>
-            </button>
+            <button onClick={() => setShowAiCashierDialog(true)} className="p-1.5 rounded-xl border flex items-center gap-1.5 bg-cyan-950/30 border-cyan-500/30 text-cyan-300" title="Голосовой AI-кассир"><Mic className="w-3.5 h-3.5" /><span className="text-[10px]">AI-кассир</span></button>
+            <button onClick={() => setShowAiHistory(true)} className="p-1.5 rounded-xl border border-slate-700 bg-slate-800 text-slate-300 flex items-center gap-1.5"><Clock className="w-3.5 h-3.5"/><span className="text-[10px]">История AI ({aiHistory.length})</span></button>
 
             {/* Voice POS Assistant Toggle */}
             <button
@@ -2063,6 +2064,7 @@ export default function POS({ products, customers, sales, isOnline, onAddTransac
           placeholderText="Ожидаю штрихкод..."
         />
       )}
+      {showAiHistory && <div className="fixed inset-0 z-[210] bg-black/80 p-3 flex items-center justify-center" role="dialog" aria-modal="true" aria-label="История AI-кассира"><div className="w-full max-w-2xl max-h-[85vh] rounded-2xl border border-slate-700 bg-[#10141d] p-4 text-slate-100 flex flex-col"><div className="flex justify-between items-center mb-3"><div><h3 className="font-bold">История AI-кассира</h3><p className="text-xs text-slate-400">Последние 100 команд на этом устройстве</p></div><button onClick={() => setShowAiHistory(false)} className="border border-slate-700 rounded-lg px-3 py-2 text-sm">Закрыть</button></div><div className="overflow-y-auto space-y-2">{aiHistory.length ? aiHistory.map(entry => <div key={entry.id} className="rounded-xl border border-slate-800 bg-slate-900 p-3"><div className="flex justify-between text-[10px] text-slate-500"><span>{new Date(entry.timestamp).toLocaleString('ru-RU')}</span><b className={entry.status === 'success' ? 'text-emerald-400' : entry.status === 'error' ? 'text-rose-400' : 'text-amber-400'}>{entry.status === 'success' ? 'Выполнено' : entry.status === 'error' ? 'Ошибка' : 'Уточнение'}</b></div><p className="text-sm mt-1">{entry.transcript}</p><p className="text-xs text-slate-400 mt-1">{entry.result}</p></div>) : <p className="text-center text-sm text-slate-500 py-8">Команд пока нет.</p>}</div><div className="mt-3 flex justify-end"><button onClick={() => { if (window.confirm('Очистить историю AI-кассира?')) { setAiHistory([]); localStorage.removeItem('retailos-ai-cashier-history'); } }} className="text-xs text-rose-300 border border-rose-900 rounded-lg px-3 py-2">Очистить историю</button></div></div></div>}
       <RealtimeCashier open={showAiCashierDialog} cashierName={cashierName} onClose={() => setShowAiCashierDialog(false)} onCommand={processAiCashierTranscript} />
     </div>
   );

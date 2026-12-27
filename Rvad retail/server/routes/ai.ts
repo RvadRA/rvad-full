@@ -942,15 +942,21 @@ router.post('/ai/cashier/interpret', requireAuth(), async (req, res) => {
     if (!ai) return res.status(503).json({ error: 'AI Cashier временно недоступен: не настроен Gemini API.' });
     const products = (Array.isArray(req.body?.products) ? req.body.products : []).slice(0,500).map((p:any)=>({id:String(p?.id||''),name:String(p?.name||'').slice(0,160),barcode:String(p?.barcode||'').slice(0,40),sku:String(p?.sku||'').slice(0,40),saleUnit:String(p?.saleUnit||p?.unit||'шт.').slice(0,40),stock:Number(p?.stock)||0,priceSell:Number(p?.priceSell)||0})).filter((p:any)=>p.id&&p.name);
     const customers = (Array.isArray(req.body?.customers) ? req.body.customers : []).slice(0,300).map((c:any)=>({id:String(c?.id||''),name:String(c?.name||'').slice(0,160),phone:String(c?.phone||'').slice(0,40)})).filter((c:any)=>c.id&&c.name);
-    const prompt = `Ты AI-кассир RetailOS. Разбери всю фразу на массив действий. Исправляй очевидные ASR-ошибки по контексту.
-Используй только каталог и покупателей. Не выдумывай ID. При нескольких похожих товарах/покупателях, неясном количестве или неоднозначности верни status=clarify и пустые actions, задай короткий вопрос и покажи варианты (название, артикул).
-Поддерживаемые типы: add_product (прибавить), change_quantity (изменить на +N или -N), set_quantity (установить итоговое количество), remove_product (удалить), select_customer, set_payment_method (CASH/CARD/DEBT), clear_cart.
-Можно вернуть несколько действий в одной фразе, включая товары и покупателя. Не называй действие выполненным до ответа POS.
+    const cart = (Array.isArray(req.body?.cart) ? req.body.cart : []).slice(0,200).map((row:any)=>({productId:String(row?.productId||''),name:String(row?.name||'').slice(0,160),quantity:Number(row?.quantity)||0,unitPrice:Number(row?.unitPrice)||0,lineTotal:Number(row?.lineTotal)||0}));
+    const totals = { subtotal:Number(req.body?.totals?.subtotal)||0, discount:Number(req.body?.totals?.discount)||0, total:Number(req.body?.totals?.total)||0 };
+    const prompt = `Ты AI-кассир RetailOS. Определи: это команда изменить чек или обычный вопрос о товарах/текущем чеке?
+Для обычного вопроса отвечай status=answer и actions=[]. Используй только переданные данные каталога и текущего чека. Не выдумывай цену, остаток, количество, скидку или сумму. Если товар неясен — status=clarify и попроси уточнить.
+Поддерживай вопросы: цена товара и цена за N штук; общая сумма чека; список товаров и количества в чеке; количество конкретного товара; остаток на складе; предварительная стоимость нескольких единиц; гипотетическая сумма после добавления N (не изменяя чек); сравнение цен похожих товаров.
+Для цены используй priceSell и сообщай единицу продажи. Для вопросов о текущем чеке используй cart и totals. Гипотетический расчёт явно называй предварительным. Вопрос о цене или остатке НИКОГДА не добавляет товар.
+Для команд изменения чека поддерживаются: add_product, change_quantity, set_quantity, remove_product, select_customer, set_payment_method, clear_cart. Можно несколько действий за раз. Добавление без количества допускается только при явном «по одному/одна штука», иначе спроси.
+При неоднозначном товаре/покупателе или количестве верни status=clarify, пустые actions и короткий вопрос. Не называй действие выполненным до ответа POS.
 Не выполняй оплату/продажу. Очистка корзины требует подтверждения в интерфейсе.
 Верни только JSON: {"status":"ok|clarify|not_found|answer","message":"короткий ответ","actions":[{"type":"add_product|change_quantity|set_quantity|remove_product","productId":"ID","quantity":1},{"type":"select_customer","customerId":"ID"},{"type":"set_payment_method","paymentMethod":"CASH|CARD|DEBT"},{"type":"clear_cart"}]}
-Количество — целое 1..1000. Добавление без количества допускается только при явном "по одному/одна штука", иначе спроси.
+Количество — целое 1..1000.
 Каталог: ${JSON.stringify(products)}
 Покупатели: ${JSON.stringify(customers)}
+Текущий чек: ${JSON.stringify(cart)}
+Итоги текущего чека: ${JSON.stringify(totals)}
 Фраза: ${JSON.stringify(transcript)}`;
     const response = await generateContentWithRetry(ai,{model:"gemini-3.5-flash",contents:prompt,config:{responseMimeType:"application/json"}});
     const raw=String(response.text||'').trim(); let parsed:any;

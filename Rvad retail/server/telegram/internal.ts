@@ -188,7 +188,11 @@ export async function handleInternalBotUpdate(token: string, message: any) {
     return;
   }
 
-  if (cmd === '/backup' || cmd.startsWith('/backup@')) {
+  // Telegram reply-keyboard buttons arrive as plain text, not slash commands.
+  const isBackupCommand = /^\/backup(?:@[a-z0-9_]+)?(?:\s|$)/i.test(text)
+    || /\bbackup\b/i.test(text)
+    || /резервн(?:ая|ой)\s+копи/i.test(text);
+  if (isBackupCommand) {
     await sendTelegramMessage(token, chatId, '⏳ Создаю резервную копию базы данных. Сейчас отправлю файл сюда в чат.');
     try {
       await createAndSendTelegramBackup(token, Number(chatId));

@@ -944,10 +944,10 @@ router.post('/ai/cashier/interpret', requireAuth(), async (req, res) => {
     const customers = (Array.isArray(req.body?.customers) ? req.body.customers : []).slice(0,300).map((c:any)=>({id:String(c?.id||''),name:String(c?.name||'').slice(0,160),phone:String(c?.phone||'').slice(0,40)})).filter((c:any)=>c.id&&c.name);
     const prompt = `Ты AI-кассир RetailOS. Разбери всю фразу на массив действий. Исправляй очевидные ASR-ошибки по контексту.
 Используй только каталог и покупателей. Не выдумывай ID. При нескольких похожих товарах/покупателях, неясном количестве или неоднозначности верни status=clarify и пустые actions, задай короткий вопрос и покажи варианты (название, артикул).
-Поддерживаемые типы: add_product (прибавить количество), set_quantity (установить итоговое количество), remove_product (удалить), select_customer, set_payment_method (CASH/CARD/DEBT), clear_cart.
+Поддерживаемые типы: add_product (прибавить), change_quantity (изменить на +N или -N), set_quantity (установить итоговое количество), remove_product (удалить), select_customer, set_payment_method (CASH/CARD/DEBT), clear_cart.
 Можно вернуть несколько действий в одной фразе, включая товары и покупателя. Не называй действие выполненным до ответа POS.
 Не выполняй оплату/продажу. Очистка корзины требует подтверждения в интерфейсе.
-Верни только JSON: {"status":"ok|clarify|not_found|answer","message":"короткий ответ","actions":[{"type":"add_product|set_quantity|remove_product","productId":"ID","quantity":1},{"type":"select_customer","customerId":"ID"},{"type":"set_payment_method","paymentMethod":"CASH|CARD|DEBT"},{"type":"clear_cart"}]}
+Верни только JSON: {"status":"ok|clarify|not_found|answer","message":"короткий ответ","actions":[{"type":"add_product|change_quantity|set_quantity|remove_product","productId":"ID","quantity":1},{"type":"select_customer","customerId":"ID"},{"type":"set_payment_method","paymentMethod":"CASH|CARD|DEBT"},{"type":"clear_cart"}]}
 Количество — целое 1..1000. Добавление без количества допускается только при явном "по одному/одна штука", иначе спроси.
 Каталог: ${JSON.stringify(products)}
 Покупатели: ${JSON.stringify(customers)}
@@ -961,7 +961,7 @@ router.post('/ai/cashier/interpret', requireAuth(), async (req, res) => {
     const productIds=new Set(products.map((p:any)=>p.id)),customerIds=new Set(customers.map((c:any)=>c.id));
     const actions=Array.isArray(parsed?.actions)?parsed.actions.slice(0,30).flatMap((a:any)=>{
       const type=String(a?.type||'');
-      if(type==='add_product'||type==='set_quantity'){const productId=String(a.productId||''),quantity=Number(a.quantity);return productIds.has(productId)&&Number.isSafeInteger(quantity)&&quantity>0&&quantity<=1000?[{type,productId,quantity}]:[];}
+      if(type==='add_product'||type==='set_quantity'||type==='change_quantity'){const productId=String(a.productId||''),quantity=Number(a.quantity);const validQuantity=type==='change_quantity'?Number.isSafeInteger(quantity)&&quantity!==0&&Math.abs(quantity)<=1000:Number.isSafeInteger(quantity)&&quantity>0&&quantity<=1000;return productIds.has(productId)&&validQuantity?[{type,productId,quantity}]:[];}
       if(type==='remove_product'){const productId=String(a.productId||'');return productIds.has(productId)?[{type,productId}]:[];}
       if(type==='select_customer'){const customerId=String(a.customerId||'');return customerIds.has(customerId)?[{type,customerId}]:[];}
       if(type==='set_payment_method')return ['CASH','CARD','DEBT'].includes(a.paymentMethod)?[{type,paymentMethod:a.paymentMethod}]:[];

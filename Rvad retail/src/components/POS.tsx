@@ -895,7 +895,19 @@ export default function POS({ products, customers, sales, isOnline, onAddTransac
             else return finish('Хорошо, корзину не меняю.');
           }
         }
-        return finish(result.message || 'Команда выполнена. Проверьте корзину перед продажей.');
+        const actionConfirmations = productActions.map((action: any) => {
+          const product = products.find(p => p.id === action.productId)!;
+          const unit = product.saleUnit || product.unit || 'шт.';
+          if (action.type === 'add_product') return `Добавлено: «${product.name}» — ${action.quantity} ${unit}.`;
+          if (action.type === 'set_quantity') return `Количество товара «${product.name}» установлено: ${action.quantity} ${unit}.`;
+          if (action.type === 'change_quantity') return `Количество товара «${product.name}» изменено на ${action.quantity > 0 ? '+' : ''}${action.quantity} ${unit}.`;
+          if (action.type === 'remove_product') return `Товар «${product.name}» удалён из чека.`;
+          return '';
+        }).filter(Boolean);
+        const confirmation = actionConfirmations.length
+          ? `${actionConfirmations.join(' ')} Проверьте чек: я добавил именно эти позиции.`
+          : (result.message || 'Команда выполнена. Проверьте кассу.');
+        return finish(confirmation);
       }
       return finish(result.message || 'Не удалось определить действие. Повторите команду.', 'clarify');
     } catch (error: any) { return finish(error?.message || 'AI-кассир сейчас недоступен.', 'error'); }

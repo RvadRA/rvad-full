@@ -3341,10 +3341,6 @@ COMMIT;`;
               }
               .price-tag-item { break-inside: avoid !important; page-break-inside: avoid !important; }
               ${printerProfile === 'a4' ? '' : '.price-tag-item { break-after: page !important; page-break-after: always !important; }'}
-              @page {
-                size: A4 portrait;
-                margin: 0;
-              }
               .break-inside-avoid {
                 break-inside: avoid !important;
                 page-break-inside: avoid !important;
@@ -3465,13 +3461,15 @@ COMMIT;`;
                         '💾 Скачать PDF'
                       )}
                     </button>
-                    <button
-                      type="button"
-                      onClick={handleDownloadHtml}
-                      className="flex-1 sm:flex-none py-3 px-5 bg-blue-600 hover:bg-blue-500 text-white font-black rounded-xl text-xs transition duration-100 cursor-pointer flex items-center justify-center gap-1.5 active:scale-95 shadow-lg shadow-blue-500/10"
-                    >
-                      🌐 Скачать HTML
-                    </button>
+                    {printerProfile === 'a4' && (
+                      <button
+                        type="button"
+                        onClick={handleDownloadHtml}
+                        className="flex-1 sm:flex-none py-3 px-5 bg-blue-600 hover:bg-blue-500 text-white font-black rounded-xl text-xs transition duration-100 cursor-pointer flex items-center justify-center gap-1.5 active:scale-95 shadow-lg shadow-blue-500/10"
+                      >
+                        🌐 Скачать HTML
+                      </button>
+                    )}
                   </div>
                 ) : (
                   <button

@@ -10,6 +10,7 @@ import BarcodeScanner from './BarcodeScanner';
 import html2canvas from 'html2canvas';
 import jsPDF from 'jspdf';
 import JsBarcode from 'jsbarcode';
+import { QRCodeSVG } from 'qrcode.react';
 import { api } from '../utils/api';
 
 const CleanBarcode = ({ value, s }: { value: string, s: any }) => {
@@ -146,7 +147,7 @@ export default function Inventory({
     return localStorage.getItem('prestige_print_store_name') || 'Магазин "1000 Мелочей"';
   });
   const [printCopies, setPrintCopies] = useState<number>(24);
-  const [printType, setPrintType] = useState<'label' | 'shelf_standard' | 'shelf_colored' | 'label_tiny' | 'compact' | 'premium' | 'mini' | 'book' | 'modern'>('shelf_standard');
+  const [printType, setPrintType] = useState<'label' | 'shelf_standard' | 'shelf_colored' | 'label_tiny' | 'compact' | 'premium' | 'mini' | 'book' | 'modern' | 'rvad_modern_pro'>('shelf_standard');
   const [showPrintBarcode, setShowPrintBarcode] = useState(true);
   const [showPrintWholesale, setShowPrintWholesale] = useState(true);
   const [showPrintSku, setShowPrintSku] = useState(true);
@@ -2773,6 +2774,7 @@ COMMIT;`;
                         <option value="mini">Минималистичный</option>
                         <option value="book">Книжный (винтажный)</option>
                         <option value="modern">Современный</option>
+                        <option value="rvad_modern_pro">Фирменный синий — фото, QR и штрихкод</option>
                       </select>
                     </div>
 
@@ -3587,7 +3589,7 @@ COMMIT;`;
                     }}
                   >
                     {/* Top Store Name */}
-                    <div 
+                    {printType !== 'rvad_modern_pro' && <div 
                       className="text-center border-b border-dashed border-slate-300 shrink-0"
                       style={{ 
                         paddingBottom: `${parseInt(s.gapY) / 2}px`,
@@ -3604,10 +3606,43 @@ COMMIT;`;
                       >
                         {printStoreName}
                       </span>
-                    </div>
+                    </div>}
 
                     {/* Body Pricing */}
                     <div className="flex-1 flex flex-col justify-center overflow-hidden">
+                      {printType === 'rvad_modern_pro' && (() => {
+                        const productImage = editImageUrl || selectedEditProduct.imageUrl || '';
+                        const showProductImage = printerProfile === 'a4' || (labelWidthMm >= 70 && labelHeightMm >= 40);
+                        const qrValue = editBarcode || selectedEditProduct.barcode || editSku || selectedEditProduct.sku || selectedEditProduct.id;
+                        return (
+                          <div className="relative h-full w-full overflow-hidden flex items-stretch bg-white" style={{ border: '1px solid #bfdbfe', borderRadius: '3mm' }}>
+                            <div aria-hidden="true" className="absolute -top-8 -left-8 w-24 h-24 bg-sky-100" style={{ transform: 'rotate(45deg)' }} />
+                            <div aria-hidden="true" className="absolute bottom-0 left-0 h-1.5 w-full bg-sky-600" />
+                            <div className="relative z-10 flex min-w-0 flex-1 flex-col justify-between p-2">
+                              <div className="flex items-center gap-1">
+                                <span className="inline-block h-1.5 w-5 rounded-full bg-sky-600" />
+                                <span className="text-[7px] font-extrabold tracking-[0.16em] text-sky-700 uppercase">ЦЕННИК</span>
+                              </div>
+                              <div className="flex min-h-0 flex-1 items-center gap-2 py-1">
+                                {showProductImage && productImage && <img src={productImage} crossOrigin="anonymous" alt="" className="h-14 w-14 shrink-0 rounded-md border border-slate-200 object-contain bg-white p-1" />}
+                                <div className="min-w-0 flex-1">
+                                  <div className="font-extrabold leading-tight text-slate-950 break-words" style={{ fontSize: printerProfile === 'a4' ? '12px' : labelWidthMm >= 70 ? '10px' : '7px' }}>{editName || selectedEditProduct.name}</div>
+                                  <div className="mt-1 text-[7px] font-semibold text-slate-500">Арт.: {editSku || selectedEditProduct.sku || '—'}</div>
+                                  {showPrintWholesale && <div className="mt-1 text-[7px] text-slate-500">Опт: {editPriceWholesale || selectedEditProduct.priceWholesale || '—'} ₽</div>}
+                                </div>
+                              </div>
+                              <div className="flex items-end justify-between gap-2">
+                                <div className="rounded bg-white p-1"><QRCodeSVG value={String(qrValue)} size={printerProfile === 'a4' ? 54 : labelWidthMm >= 70 ? 38 : 24} level="M" includeMargin={false} /></div>
+                                <div className="min-w-0 rounded-md bg-sky-600 px-2 py-1.5 text-right text-white shadow-sm">
+                                  <div className="text-[6px] font-bold uppercase tracking-wider text-sky-100">Цена</div>
+                                  <div className="whitespace-nowrap font-black leading-none" style={{ fontSize: printerProfile === 'a4' ? '26px' : labelWidthMm >= 70 ? '22px' : '15px' }}>{editPriceSell || selectedEditProduct.priceSell} ₽</div>
+                                </div>
+                              </div>
+                            </div>
+                            <div aria-hidden="true" className="absolute -right-7 -top-8 h-20 w-20 bg-sky-500/10" style={{ transform: 'rotate(45deg)' }} />
+                          </div>
+                        );
+                      })()}
                       {printType === 'shelf_standard' && (
                         <div className="text-center flex flex-col justify-center h-full">
                           <h4 

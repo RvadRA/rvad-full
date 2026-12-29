@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { db } from '../db/connection';
 import { offlineBackupSnapshots, syncTasks, saleTransactions, products, customers, stockCorrectionLogs, securityAuditLogs, debtPayments, employees, businessExpenses, suppliers, categories } from '../db/schema';
-import { eq, sql } from 'drizzle-orm';
+import { and, eq, inArray, sql } from 'drizzle-orm';
 import { requireAuth } from '../middleware/requireAuth';
 import { UserRole } from '../../src/types';
 
@@ -152,20 +152,36 @@ router.post('/session/sync', requireAuth(), async (req, res) => {
           continue;
         }
 
-        if (existingTask.length === 0) {
-          await db.insert(syncTasks).values({
-            id: taskId,
-            type: task.type,
-            payload: task.payload,
-            timestamp: task.timestamp ? new Date(task.timestamp) : new Date(),
-            status: 'PENDING',
-          });
-        } else {
-          await db.update(syncTasks).set({ status: 'PENDING' }).where(eq(syncTasks.id, taskId));
-        }
-
-        // Run conflict resolution rules
+        // Atomically create the task if it does not exist. A device can submit the
+        // same IndexedDB batch more than once (for example, overlapping retry triggers).
+        // Never let a duplicate primary-key race abort the entire sync request.
         try {
+          if (existingTask.length === 0) {
+            await db.insert(syncTasks).values({
+              id: taskId,
+              type: task.type,
+              payload: task.payload,
+              timestamp: task.timestamp ? new Date(task.timestamp) : new Date(),
+              status: 'PENDING',
+            }).onConflictDoNothing({ target: syncTasks.id });
+          }
+
+          // Claim the task with one conditional UPDATE. Only one concurrent request
+          // can move PENDING/CONFLICT to PROCESSING; other requests leave it queued.
+          const claimedTask = await db.update(syncTasks)
+            .set({ status: 'PROCESSING' })
+            .where(and(
+              eq(syncTasks.id, taskId),
+              inArray(syncTasks.status, ['PENDING', 'CONFLICT']),
+            ))
+            .returning({ id: syncTasks.id });
+          if (claimedTask.length === 0) {
+            const latestTask = await db.select({ status: syncTasks.status }).from(syncTasks).where(eq(syncTasks.id, taskId));
+            results.push({ taskId, status: latestTask[0]?.status === 'RESOLVED' ? 'RESOLVED' : 'PENDING', duplicate: true });
+            continue;
+          }
+
+          // Run conflict resolution rules
           const resolveResult = await db.transaction(async (tx) => {
             if (task.type === 'SALE_TRANSACTION') {
               const sale = task.payload;

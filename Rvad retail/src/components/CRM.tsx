@@ -63,6 +63,8 @@ export default function CRM({
   const [showRepayModal, setShowRepayModal] = useState(false);
   const [repaySupplier, setRepaySupplier] = useState<Supplier | null>(null);
   const [repayAmount, setRepayAmount] = useState<string>('');
+  const [isRepayingSupplier, setIsRepayingSupplier] = useState(false);
+  const [repayError, setRepayError] = useState('');
 
   // Customer form
   const [showCustModal, setShowCustModal] = useState(false);
@@ -649,54 +651,44 @@ export default function CRM({
 
   const handleRepaySubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!repaySupplier) return;
-    const cleanAmount = repayAmount.replace(',', '.');
-    const parsedAmount = parseFloat(cleanAmount);
-    if (isNaN(parsedAmount) || parsedAmount <= 0) {
-      alert("Пожалуйста, введите корректную сумму погашения!");
+    if (!repaySupplier || isRepayingSupplier) return;
+    const parsedAmount = Number(repayAmount.replace(',', '.'));
+    if (!Number.isSafeInteger(parsedAmount) || parsedAmount <= 0) {
+      setRepayError('Введите целую сумму погашения больше нуля.');
+      return;
+    }
+    if (parsedAmount > repaySupplier.debt) {
+      setRepayError(`Сумма не может превышать текущий долг: ${repaySupplier.debt.toLocaleString('ru-RU')} руб.`);
       return;
     }
 
-    const maxAllowed = repaySupplier.debt;
-    if (parsedAmount > maxAllowed) {
-      alert(`Сумма погашения не может превышать сумму долга (${maxAllowed} руб.)!`);
-      return;
-    }
-
-    const roundedAmount = Math.round(parsedAmount);
-
+    setIsRepayingSupplier(true);
+    setRepayError('');
     try {
-      // 1. Update supplier debt in database
-      const newDebt = Math.max(0, repaySupplier.debt - roundedAmount);
-      if (onUpdateSupplier) {
-        await onUpdateSupplier({
-          ...repaySupplier,
-          debt: newDebt
-        });
-      }
-
-      // 2. Create business expense to track this cash outflow
-      await api.expenses.create({
-        category: 'Закупка товара',
-        amount: roundedAmount,
-        date: new Date().toISOString().split('T')[0],
-        notes: `Погашение кредитной задолженности перед поставщиком ${repaySupplier.company} (${repaySupplier.name})`
+      const expenseId = `supplier-repay-${crypto.randomUUID()}`;
+      const result = await api.suppliers.repay(repaySupplier.id, parsedAmount, expenseId);
+      queryClient.setQueryData<Supplier[]>(['suppliers'], (current) =>
+        (current || suppliers).map((item) => item.id === result.supplier.id ? result.supplier : item)
+      );
+      queryClient.setQueryData<BusinessExpense[]>(['expenses'], (current) => {
+        const existing = current || expenses;
+        return existing.some(item => item.id === result.expense.id) ? existing : [result.expense, ...existing];
       });
-
-      // 3. Invalidate React Query caches
-      queryClient.invalidateQueries({ queryKey: ['expenses'] });
-      queryClient.invalidateQueries({ queryKey: ['suppliers'] });
-      queryClient.invalidateQueries({ queryKey: ['auditLogs'] });
-
-      alert(`Успешно погашен долг перед поставщиком "${repaySupplier.company}" на сумму ${roundedAmount} руб. Текущий остаток долга: ${newDebt} руб.`);
-      
-      // Close modal & reset state
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['suppliers'] }),
+        queryClient.invalidateQueries({ queryKey: ['expenses'] }),
+        queryClient.invalidateQueries({ queryKey: ['auditLogs'] }),
+      ]);
       setShowRepayModal(false);
       setRepaySupplier(null);
       setRepayAmount('');
     } catch (err: any) {
-      console.error("Supplier repayment error:", err);
-      alert(`Ошибка при погашении долга: ${err.message || err}`);
+      console.error('Supplier repayment failed:', err);
+      setRepayError(err?.message || 'Не удалось провести погашение. Долг не изменён.');
+      await queryClient.invalidateQueries({ queryKey: ['suppliers'] });
+      await queryClient.invalidateQueries({ queryKey: ['expenses'] });
+    } finally {
+      setIsRepayingSupplier(false);
     }
   };
 
@@ -1054,12 +1046,13 @@ export default function CRM({
                 const supplierRestocks = correctionLogs.filter(log => log.type === 'RESTOCK' && supplierProductIds.includes(log.productId));
                 
                 // 2. Gather payments (expenses) matching notes
-                const supplierPayments = expenses.filter(e => 
-                  e.category === 'Закупка товара' && 
-                  e.notes && 
-                  (e.notes.toLowerCase().includes(s.company.toLowerCase()) || 
-                   e.notes.toLowerCase().includes(s.name.toLowerCase()))
-                );
+                const supplierPayments = expenses.filter(e => {
+                  if (e.category !== 'Закупка товара' || !e.notes) return false;
+                  const supplierIdMatch = e.notes.match(/(?:^|; )supplierId=([^;]+)/)?.[1];
+                  if (supplierIdMatch) return supplierIdMatch === s.id;
+                  return e.notes.toLowerCase().includes(s.company.toLowerCase()) ||
+                    e.notes.toLowerCase().includes(s.name.toLowerCase());
+                });
 
                 // 3. Map to common history event schema
                 const restockEvents = supplierRestocks.map(log => {
@@ -2275,8 +2268,12 @@ export default function CRM({
             <div className="space-y-1.5 text-xs">
               <label className="block text-slate-400 font-semibold">Сумма выплаты (руб.):</label>
               <input
-                type="text"
+                type="number"
+                min="1"
+                max={repaySupplier.debt}
+                step="1"
                 required
+                disabled={isRepayingSupplier || repaySupplier.debt <= 0}
                 placeholder={`Введите сумму до ${repaySupplier.debt}`}
                 value={repayAmount}
                 onChange={(e) => {

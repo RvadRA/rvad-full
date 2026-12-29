@@ -103,7 +103,7 @@ router.post('/owner', async (req, res) => {
     const token = jwt.sign(
       { employeeId: owner.id, name: owner.name, role: owner.role },
       process.env.JWT_SECRET,
-      { expiresIn: '8h' }
+      { expiresIn: '30d' }
     );
     return res.status(201).json({ token, employee: { ...owner, documents: [] } });
   } catch (error: any) {

@@ -201,17 +201,17 @@ router.post('/', requireAuth([UserRole.OWNER, UserRole.ADMIN, UserRole.WAREHOUSE
       'isPromo',
       'promoLabel',
     ];
-    const integerKeys = ['priceBuy', 'priceSell', 'priceWholesale', 'stock', 'minStock', 'originalPriceSell', 'saleUnitQuantity', 'purchasePackageSaleUnitCount', 'purchasePackagePrice'];
+    const integerKeys = ['stock', 'minStock', 'saleUnitQuantity', 'purchasePackageSaleUnitCount'];
     const newProduct: any = {};
     for (const key of allowedKeys) {
       if (key in req.body) {
         let val = req.body[key];
         if (integerKeys.includes(key) && val !== null && val !== undefined) {
           if (typeof val === 'number') {
-            val = Math.round(val);
+            val = Number(val.toFixed(2));
           } else if (typeof val === 'string' && val.trim() !== '') {
             const parsed = parseFloat(val);
-            val = isNaN(parsed) ? null : Math.round(parsed);
+            val = isNaN(parsed) ? null : Number(parsed.toFixed(2));
           } else {
             val = null;
           }
@@ -283,7 +283,7 @@ router.put('/:id', requireAuth([UserRole.OWNER, UserRole.ADMIN, UserRole.WAREHOU
       'isPromo',
       'promoLabel',
     ];
-    const integerKeys = ['priceBuy', 'priceSell', 'priceWholesale', 'stock', 'minStock', 'originalPriceSell', 'saleUnitQuantity', 'purchasePackageSaleUnitCount', 'purchasePackagePrice'];
+    const integerKeys = ['stock', 'minStock', 'saleUnitQuantity', 'purchasePackageSaleUnitCount'];
     const updateData: any = {};
     for (const key of allowedKeys) {
       if (key in req.body) {

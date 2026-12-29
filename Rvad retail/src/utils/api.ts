@@ -228,6 +228,12 @@ export const api = {
         body: JSON.stringify({ amount })
       });
     },
+    repay(id: string, amount: number, expenseId: string): Promise<{ supplier: Supplier; expense: BusinessExpense; duplicate: boolean }> {
+      return apiRequest<{ supplier: Supplier; expense: BusinessExpense; duplicate: boolean }>(`/api/suppliers/${id}/repay`, {
+        method: 'POST',
+        body: JSON.stringify({ amount, expenseId })
+      });
+    },
     delete(id: string): Promise<void> {
       return apiRequest<void>(`/api/suppliers/${id}`, {
         method: 'DELETE'

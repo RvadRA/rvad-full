@@ -1,4 +1,4 @@
-import { pgTable, text, integer, boolean, timestamp, jsonb, pgEnum } from 'drizzle-orm/pg-core';
+import { pgTable, text, integer, boolean, timestamp, jsonb, pgEnum, numeric } from 'drizzle-orm/pg-core';
 
 export const userRoleEnum = pgEnum('user_role', ['OWNER', 'ADMIN', 'CASHIER', 'WAREHOUSE']);
 
@@ -61,9 +61,9 @@ export const products = pgTable('products', {
   category: text('category').notNull(),
   sku: text('sku').notNull(),
   imageUrl: text('image_url'),
-  priceBuy: integer('price_buy').notNull(),
-  priceSell: integer('price_sell').notNull(),
-  priceWholesale: integer('price_wholesale'),
+  priceBuy: numeric('price_buy', { precision: 12, scale: 2, mode: 'number' }).notNull(),
+  priceSell: numeric('price_sell', { precision: 12, scale: 2, mode: 'number' }).notNull(),
+  priceWholesale: numeric('price_wholesale', { precision: 12, scale: 2, mode: 'number' }),
   stock: integer('stock').notNull(),
   minStock: integer('min_stock').default(5).notNull(),
   unit: text('unit').notNull(), // Canonical stock unit
@@ -71,10 +71,10 @@ export const products = pgTable('products', {
   saleUnitQuantity: integer('sale_unit_quantity').notNull().default(1),
   purchasePackageName: text('purchase_package_name'),
   purchasePackageSaleUnitCount: integer('purchase_package_sale_unit_count'),
-  purchasePackagePrice: integer('purchase_package_price'),
+  purchasePackagePrice: numeric('purchase_package_price', { precision: 12, scale: 2, mode: 'number' }),
   supplierId: text('supplier_id').references(() => suppliers.id, { onDelete: 'set null' }),
   responsibleEmployeeId: text('responsible_employee_id').references(() => employees.id, { onDelete: 'set null' }),
-  originalPriceSell: integer('original_price_sell'),
+  originalPriceSell: numeric('original_price_sell', { precision: 12, scale: 2, mode: 'number' }),
   isPromo: boolean('is_promo').default(false).notNull(),
   promoLabel: text('promo_label'),
 });

@@ -148,6 +148,16 @@ router.post('/session/sync', requireAuth(), async (req, res) => {
         // is now signed in with a different employee role or an earlier task conflicts.
         const existingTask = await db.select().from(syncTasks).where(eq(syncTasks.id, taskId));
         if (existingTask.length > 0 && existingTask[0].status === 'RESOLVED') {
+          // Rebuild barcode-based ID aliases on every retry. The product-create
+          // task may already be RESOLVED while its following receipt is still queued.
+          if (task.type === 'PRODUCT_CREATE' && task.payload?.id && task.payload?.barcode) {
+            const canonicalProduct = await db.select({ id: products.id })
+              .from(products)
+              .where(eq(products.barcode, task.payload.barcode));
+            if (canonicalProduct.length > 0) {
+              productIdRemap.set(task.payload.id, canonicalProduct[0].id);
+            }
+          }
           results.push({ taskId, status: 'RESOLVED', duplicate: true });
           continue;
         }

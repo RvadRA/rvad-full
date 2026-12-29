@@ -754,19 +754,19 @@ export default function POS({ products, customers, sales, isOnline, onAddTransac
   );
 
   // Cart math
-  const totalBeforeDiscount = cart.reduce((sum, item) => sum + (Math.round(item.customPrice ?? item.product.priceSell) * item.quantity), 0);
+  const totalBeforeDiscount = Number(cart.reduce((sum, item) => sum + ((item.customPrice ?? item.product.priceSell) * item.quantity), 0).toFixed(2));
 
   // Apply both client personal discount level (if set) and any temporary item level discounts
   const clientDiscountPercent = selectedCustomer ? selectedCustomer.discountPercent : 0;
 
   const totalDiscount = Math.round(cart.reduce((sum, item) => {
-    const currentPrice = Math.round(item.customPrice ?? item.product.priceSell);
+    const currentPrice = item.customPrice ?? item.product.priceSell;
     const itemDiscount = (currentPrice * item.quantity) * (item.discountPercent / 100);
     const customerBonusDiscount = ((currentPrice * item.quantity) - itemDiscount) * (clientDiscountPercent / 100);
     return sum + itemDiscount + customerBonusDiscount;
-  }, 0));
+  }, 0).toFixed(2));
 
-  const finalPrice = Math.max(0, totalBeforeDiscount - totalDiscount);
+  const finalPrice = Number(Math.max(0, totalBeforeDiscount - totalDiscount).toFixed(2));
 
   // Auto layout split cash / card on method updates
   useEffect(() => {
@@ -973,8 +973,8 @@ export default function POS({ products, customers, sales, isOnline, onAddTransac
     const paidCard = paymentMethod === 'CARD' ? Number(cardAmountStr) || finalPrice : paymentMethod === 'SPLIT' ? Number(cardAmountStr) || 0 : 0;
     const paidD = paymentMethod === 'DEBT' ? finalPrice : 0;
 
-    if (![paidC, paidCard, paidD].every(value => Number.isSafeInteger(value) && value >= 0)) {
-      alert('Ошибка: суммы оплаты должны быть целыми положительными числами.');
+    if (![paidC, paidCard, paidD].every(value => Number.isFinite(value) && value >= 0 && Math.round(value * 100) === value * 100)) {
+      alert('Ошибка: суммы оплаты должны быть указаны с точностью до двух знаков после запятой.');
       return;
     }
     if (paymentMethod === 'SPLIT' && paidC + paidCard !== finalPrice) {
@@ -1486,6 +1486,8 @@ export default function POS({ products, customers, sales, isOnline, onAddTransac
                                   <div className="relative flex items-center">
                                     <input
                                       type="number"
+                                      step="0.01"
+                                      inputMode="decimal"
                                       placeholder="Введите цену..."
                                       className={`w-full text-xs font-black font-mono px-2.5 py-1.5 rounded-xl text-white pr-9 focus:outline-none transition-all ${isBelowLimit
                                           ? 'border border-rose-500 bg-rose-950/20 text-rose-300 focus:ring-1 focus:ring-rose-500 shadow-md shadow-rose-950/20'

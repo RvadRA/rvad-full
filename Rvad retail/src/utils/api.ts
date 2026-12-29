@@ -50,8 +50,11 @@ export const apiTokenManager = {
 
 async function apiRequest<T>(path: string, options: RequestInit = {}): Promise<T> {
   const headers = new Headers(options.headers || {});
+  // Capture the exact token used by this request. A delayed 401 from an older
+  // request must never invalidate a newer token issued by a successful PIN login.
+  const requestToken = jwtToken;
 
-  if (jwtToken) headers.set('Authorization', `Bearer ${jwtToken}`);
+  if (requestToken) headers.set('Authorization', `Bearer ${requestToken}`);
   if (!headers.has('Content-Type') && !(options.body instanceof FormData)) {
     headers.set('Content-Type', 'application/json');
   }
@@ -69,7 +72,10 @@ async function apiRequest<T>(path: string, options: RequestInit = {}): Promise<T
   if (response.status === 401) {
     // A failed PIN login is not an expired-session event. Preserve its real
     // server message instead of recursively raising the re-authentication UI.
-    if (path !== '/api/auth/login') {
+    if (path !== '/api/auth/login' && requestToken === apiTokenManager.getToken()) {
+      // Only expire the session if the rejected request used the current token.
+      // Requests started before re-authentication may finish later with 401;
+      // they must not clear the fresh token or reopen the PIN prompt.
       apiTokenManager.setToken(null);
       window.dispatchEvent(new Event('api-unauthorized'));
     }

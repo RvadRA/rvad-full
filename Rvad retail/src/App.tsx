@@ -1494,7 +1494,7 @@ function AppContent() {
     const currentSuppliers = queryClient.getQueryData<Supplier[]>(['suppliers']) || suppliers;
     const product = currentProducts.find(item => item.id === productId);
     const supplier = currentSuppliers.find(item => item.id === supplierId);
-    if (!product || !supplier || !Number.isSafeInteger(quantity) || quantity <= 0 || !Number.isSafeInteger(priceBuy) || priceBuy < 0) {
+    if (!product || !supplier || !Number.isSafeInteger(quantity) || quantity <= 0 || !Number.isFinite(priceBuy) || priceBuy < 0 || Math.round(priceBuy * 100) !== priceBuy * 100) {
       throw new Error('Проверьте товар, поставщика, количество и закупочную цену.');
     }
 

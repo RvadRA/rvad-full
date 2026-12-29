@@ -8,6 +8,22 @@ import { UserRole } from '../../src/types';
 
 const router = Router();
 
+// Preserve PostgreSQL diagnostics so sync conflicts can be fixed from the actual
+// constraint/table error instead of the generic Drizzle "Failed query" wrapper.
+const describeSyncError = (error: any): string => {
+  const candidates = [error, error?.cause, error?.cause?.cause].filter(Boolean);
+  const pgError = candidates.find((item: any) => item?.code || item?.constraint || item?.detail) || error;
+  const parts = [
+    pgError?.code ? `PostgreSQL ${pgError.code}` : '',
+    pgError?.message || error?.message || 'Unknown database error',
+    pgError?.constraint ? `constraint=${pgError.constraint}` : '',
+    pgError?.table ? `table=${pgError.table}` : '',
+    pgError?.detail ? `detail=${pgError.detail}` : '',
+    pgError?.hint ? `hint=${pgError.hint}` : '',
+  ].filter(Boolean);
+  return parts.join(' | ').slice(0, 1800);
+};
+
 const syncAuditAction = (type: string, success: boolean) => {
   const labels: Record<string, string> = {
     PRODUCT_CREATE: 'Создание товара', PRODUCT_UPDATE: 'Изменение товара', PRODUCT_DELETE: 'Удаление товара',
@@ -121,6 +137,9 @@ router.post('/session/sync', requireAuth(), async (req, res) => {
     }
 
     const results: any[] = [];
+    // New local product IDs may collide with an existing server product by barcode.
+    // Keep a batch-local mapping so the following receipt/correction updates the real row.
+    const productIdRemap = new Map<string, string>();
     if (tasks && Array.isArray(tasks)) {
       let blockedByConflict = false;
       for (const task of tasks) {
@@ -313,8 +332,9 @@ router.post('/session/sync', requireAuth(), async (req, res) => {
               // Lock the product row and record the actual server-side previous stock.
               // The device's oldStock can legitimately be stale after offline work or
               // another device's receipt/sale, so it must not reject a valid count.
+              const canonicalProductId = productIdRemap.get(corr.productId) || corr.productId;
               const lockedProducts = await tx.select().from(products)
-                .where(eq(products.id, corr.productId))
+                .where(eq(products.id, canonicalProductId))
                 .for('update');
               if (lockedProducts.length === 0) throw new Error('PRODUCT_NOT_FOUND');
 
@@ -330,7 +350,7 @@ router.post('/session/sync', requireAuth(), async (req, res) => {
 
               const updated = await tx.update(products)
                 .set({ stock: corr.newStock })
-                .where(eq(products.id, corr.productId))
+                .where(eq(products.id, canonicalProductId))
                 .returning({ id: products.id, name: products.name });
               if (updated.length === 0) throw new Error('PRODUCT_NOT_FOUND');
               await tx.update(stockCorrectionLogs)
@@ -342,6 +362,7 @@ router.post('/session/sync', requireAuth(), async (req, res) => {
             } else if (task.type === 'GOODS_RECEIPT') {
               const receipt = task.payload;
               const corr = receipt?.correction;
+              if (corr?.productId && productIdRemap.has(corr.productId)) corr.productId = productIdRemap.get(corr.productId);
               const quantity = corr?.newStock - corr?.oldStock;
               if (!corr?.id || !corr.productId || !Number.isSafeInteger(corr.oldStock) || !Number.isSafeInteger(corr.newStock) || !Number.isSafeInteger(quantity) || quantity <= 0 || !receipt.supplierId || !Number.isSafeInteger(receipt.debtIncrease) || receipt.debtIncrease < 0) {
                 throw new Error('INVALID_GOODS_RECEIPT_PAYLOAD');
@@ -351,8 +372,10 @@ router.post('/session/sync', requireAuth(), async (req, res) => {
 
               // Claim the receipt log before side effects. Its unique ID makes concurrent
               // retries with different queue IDs idempotent as one atomic operation.
+              const canonicalProductId = productIdRemap.get(corr.productId) || corr.productId;
               const claimed = await tx.insert(stockCorrectionLogs).values({
                 ...corr,
+                productId: canonicalProductId,
                 timestamp: new Date(corr.timestamp),
               }).onConflictDoNothing({ target: stockCorrectionLogs.id }).returning({ id: stockCorrectionLogs.id });
               if (claimed.length === 0) {
@@ -362,7 +385,7 @@ router.post('/session/sync', requireAuth(), async (req, res) => {
               {
                 const updated = await tx.update(products)
                   .set({ stock: sql`${products.stock} + ${quantity}` })
-                  .where(eq(products.id, corr.productId))
+                  .where(eq(products.id, canonicalProductId))
                   .returning({ stock: products.stock, name: products.name });
                 if (updated.length === 0) throw new Error('PRODUCT_NOT_FOUND');
                 await tx.update(stockCorrectionLogs).set({
@@ -517,7 +540,7 @@ router.post('/session/sync', requireAuth(), async (req, res) => {
               if (!product?.id || !product.name || !product.barcode || !Number.isSafeInteger(product.stock) || product.stock < 0) {
                 throw new Error('INVALID_PRODUCT_CREATE_PAYLOAD');
               }
-              await tx.insert(products).values({
+              const insertedProduct = await tx.insert(products).values({
                 ...product,
                 imageUrl: product.imageUrl ?? null,
                 priceWholesale: product.priceWholesale ?? null,
@@ -526,9 +549,39 @@ router.post('/session/sync', requireAuth(), async (req, res) => {
                 originalPriceSell: product.originalPriceSell ?? null,
                 isPromo: product.isPromo ?? false,
                 promoLabel: product.promoLabel ?? null,
-              }).onConflictDoNothing({ target: products.id });
+              }).onConflictDoNothing().returning({ id: products.id });
+
+              if (insertedProduct.length === 0) {
+                // A barcode may already belong to a server-side product created
+                // before this device's offline catalog import. Reuse that row
+                // rather than blocking every following receipt in the FIFO queue.
+                const existingByBarcode = await tx.select({ id: products.id })
+                  .from(products)
+                  .where(eq(products.barcode, product.barcode));
+                if (existingByBarcode.length === 0) {
+                  throw new Error('PRODUCT_CREATE_CONFLICT: ID or unique constraint conflict; no matching barcode row was found.');
+                }
+                const canonicalId = existingByBarcode[0].id;
+                productIdRemap.set(product.id, canonicalId);
+                await tx.update(products).set({
+                  name: product.name,
+                  category: product.category,
+                  sku: product.sku,
+                  imageUrl: product.imageUrl ?? null,
+                  priceBuy: product.priceBuy,
+                  priceSell: product.priceSell,
+                  priceWholesale: product.priceWholesale ?? null,
+                  minStock: product.minStock,
+                  unit: product.unit,
+                  saleUnit: product.saleUnit || product.unit,
+                  saleUnitQuantity: product.saleUnitQuantity || 1,
+                  originalPriceSell: product.originalPriceSell ?? null,
+                  isPromo: product.isPromo ?? false,
+                  promoLabel: product.promoLabel ?? null,
+                }).where(eq(products.id, canonicalId));
+              }
               await tx.update(syncTasks).set({ status: 'RESOLVED' }).where(eq(syncTasks.id, taskId));
-              return { taskId, status: 'RESOLVED' };
+              return { taskId, status: 'RESOLVED', duplicate: insertedProduct.length === 0 };
 
             } else if (task.type === 'PRODUCT_UPDATE') {
               const product = task.payload;
@@ -569,10 +622,11 @@ router.post('/session/sync', requireAuth(), async (req, res) => {
             await writeSyncAudit(task, taskId, (req as any).user, true);
           }
         } catch (err: any) {
-          console.error(`Offline sync conflict for task ${taskId}:`, err.message);
+          const syncError = describeSyncError(err);
+          console.error(`Offline sync conflict for task ${taskId}:`, syncError);
           await db.update(syncTasks).set({ status: 'CONFLICT' }).where(eq(syncTasks.id, taskId));
-          await writeSyncAudit(task, taskId, (req as any).user, false, err?.message || String(err));
-          results.push({ taskId, status: 'CONFLICT', error: err.message });
+          await writeSyncAudit(task, taskId, (req as any).user, false, syncError);
+          results.push({ taskId, status: 'CONFLICT', error: syncError });
           blockedByConflict = true;
         }
       }

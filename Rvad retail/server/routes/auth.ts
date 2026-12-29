@@ -72,7 +72,7 @@ router.post('/login', async (req, res) => {
         role: matchedEmployee.role,
       },
       jwtSecret,
-      { expiresIn: '8h' }
+      { expiresIn: '30d' }
     );
 
     // Remove pinHash from response

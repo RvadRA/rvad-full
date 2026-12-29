@@ -1499,7 +1499,7 @@ function AppContent() {
     }
 
     const timestamp = new Date().toISOString();
-    const total = Math.round(quantity * priceBuy);
+    const total = Number((quantity * priceBuy).toFixed(2));
     const correction: StockCorrectionLog = {
       id: `corr-${typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`}`,
       productId,

@@ -43,6 +43,13 @@
       "when": 1797552000001,
       "tag": "0005_product_units_and_packaging",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1798502400000,
+      "tag": "0006_product_decimal_prices",
+      "breakpoints": true
     }
   ]
 }

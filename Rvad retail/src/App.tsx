@@ -485,11 +485,14 @@ function AppContent() {
         const activeUser = employees.find(e => e.id === currentUserId);
         const activeCashierName = activeUser ? activeUser.name : 'Айбек';
 
+        // Keep the token used by this background request. State may change
+        // while the request is in flight (for example, after a successful PIN re-login).
+        const requestToken = jwtToken;
         const response = await fetch('/api/session/sync', {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
-            'Authorization': `Bearer ${jwtToken}`
+            'Authorization': `Bearer ${requestToken}`
           },
           body: JSON.stringify({
             activeCashier: activeCashierName
@@ -497,8 +500,11 @@ function AppContent() {
         });
 
         if (response.status === 401) {
-          apiTokenManager.setToken(null);
-          window.dispatchEvent(new Event('api-unauthorized'));
+          // A late response from an older session must not invalidate a fresh login.
+          if (requestToken === apiTokenManager.getToken()) {
+            apiTokenManager.setToken(null);
+            window.dispatchEvent(new Event('api-unauthorized'));
+          }
           return;
         }
         const data = await response.json();

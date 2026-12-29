@@ -50,6 +50,13 @@
       "when": 1798502400000,
       "tag": "0006_product_decimal_prices",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1798502400001,
+      "tag": "0007_decimal_transaction_amounts",
+      "breakpoints": true
     }
   ]
 }

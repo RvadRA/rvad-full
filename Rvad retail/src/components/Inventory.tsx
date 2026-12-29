@@ -123,6 +123,7 @@ export default function Inventory({
   const [activeModalTab, setActiveModalTab] = useState<'info' | 'history' | 'print'>('info');
   const [editName, setEditName] = useState('');
   const [editBarcode, setEditBarcode] = useState('');
+  const [isScanningEditBarcode, setIsScanningEditBarcode] = useState(false);
   const [editSku, setEditSku] = useState('');
   const [editCategory, setEditCategory] = useState('');
   const [editImageUrl, setEditImageUrl] = useState('');
@@ -2454,15 +2455,27 @@ COMMIT;`;
 
                   <div className="space-y-1">
                     <label className="block text-slate-400 font-semibold font-mono text-[10.5px]">ШТРИХ-КОД (BARCODE / EAN-13):</label>
-                    <input
-                      type="text"
-                      required
-                      value={editBarcode}
-                      onChange={(e) => setEditBarcode(e.target.value)}
-                      className="w-full bg-[#1C1E26] border border-slate-800 p-2.5 rounded-xl text-emerald-400 font-bold font-mono focus:outline-none focus:ring-1 focus:ring-blue-500"
-                      placeholder="Пример: 4607024123456"
-                    />
-                    <span className="text-[9.5px] text-slate-500 block">По штрих-коду кассир сможет пробить этот товар в POS.</span>
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        required
+                        value={editBarcode}
+                        onChange={(e) => setEditBarcode(e.target.value)}
+                        className="min-w-0 flex-1 w-full bg-[#1C1E26] border border-slate-800 p-2.5 rounded-xl text-emerald-400 font-bold font-mono focus:outline-none focus:ring-1 focus:ring-blue-500"
+                        placeholder="Пример: 4607024123456"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setIsScanningEditBarcode(true)}
+                        className="shrink-0 inline-flex items-center justify-center gap-2 px-3 rounded-xl border border-emerald-500/40 bg-emerald-500/10 text-emerald-400 font-bold text-xs hover:bg-emerald-500/20 active:scale-[0.98]"
+                        aria-label="Сканировать новый штрих-код"
+                        title="Сканировать новый штрих-код"
+                      >
+                        <Scan className="w-4 h-4" />
+                        Сканировать
+                      </button>
+                    </div>
+                    <span className="text-[9.5px] text-slate-500 block">Нажмите «Сканировать», наведите камеру на новый код — он заменит значение в этом поле. Изменения сохранятся после нажатия «Применить изменения».</span>
                   </div>
 
                   <div className="space-y-1">
@@ -3156,6 +3169,19 @@ COMMIT;`;
             </div>
           </div>
         </div>
+      )}
+
+      {isScanningEditBarcode && selectedEditProduct && (
+        <BarcodeScanner
+          onScanSuccess={(barcode) => {
+            setEditBarcode(barcode);
+            setIsScanningEditBarcode(false);
+            return { success: true, message: `Новый штрих-код установлен: ${barcode}` };
+          }}
+          onClose={() => setIsScanningEditBarcode(false)}
+          placeholderText="Наведите камеру на новый штрих-код товара. После считывания он заменит старый код."
+          products={products}
+        />
       )}
 
       {isScanningBarcode && (

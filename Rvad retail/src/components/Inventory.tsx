@@ -829,16 +829,16 @@ COMMIT;`;
       sku: editSku,
       category: editCategory,
       imageUrl: editImageUrl || undefined,
-      priceBuy: Number(editPriceBuy) || 0,
-      priceSell: Number(editPriceSell) || 0,
-      priceWholesale: Number(editPriceWholesale) || Math.round((Number(editPriceBuy) || 0) * 1.25),
+      priceBuy: Number(editPriceBuy.replace(",", ".")) || 0,
+      priceSell: Number(editPriceSell.replace(",", ".")) || 0,
+      priceWholesale: editPriceWholesale.trim() !== "" ? Number(editPriceWholesale.replace(",", ".")) : Number((Number(editPriceBuy.replace(",", ".")) * 1.25).toFixed(2)),
       minStock: Number(editMinStock) || 0,
       unit: editUnit,
       saleUnit: editSaleUnit || editUnit,
       saleUnitQuantity,
       purchasePackageName: editPackageName.trim() || null,
       purchasePackageSaleUnitCount: editPackageName.trim() ? packageCount : null,
-      purchasePackagePrice: editPackageName.trim() && editPackagePrice.trim() ? Number(editPackagePrice) : null,
+      purchasePackagePrice: editPackageName.trim() && editPackagePrice.trim() ? Number(editPackagePrice.replace(",", ".")) : null,
       supplierId: editSupplierId || undefined,
       responsibleEmployeeId: editResponsibleEmployeeId || undefined,
       isPromo: editIsPromo,
@@ -2525,6 +2525,8 @@ COMMIT;`;
                     <label className="block text-emerald-500 font-semibold font-mono text-[10.5px]">ЦЕНА ЗАКУПКИ ЗА ЕДИНИЦУ ПРОДАЖИ (РУБ.):</label>
                     <input
                       type="number"
+                      step="0.01"
+                      inputMode="decimal"
                       value={editPriceBuy}
                       onChange={(e) => setEditPriceBuy(e.target.value)}
                       className="w-full bg-[#1C1E26] border border-slate-800 p-2.5 rounded-xl text-slate-200 font-mono font-bold font-semibold"
@@ -2536,6 +2538,8 @@ COMMIT;`;
                       <label className="block text-blue-400 font-semibold font-mono text-[10.5px]">ЦЕНА ПРОДАЖИ (РОЗНИЦА, РУБ.):</label>
                       <input
                         type="number"
+                        step="0.01"
+                        inputMode="decimal"
                         value={editPriceSell}
                         onChange={(e) => setEditPriceSell(e.target.value)}
                         className="w-full bg-[#1C1E26] border border-slate-800 p-2.5 rounded-xl text-white font-mono font-bold font-semibold"
@@ -2545,6 +2549,8 @@ COMMIT;`;
                       <label className="block text-indigo-400 font-semibold font-mono text-[10.5px]">ЦЕНА ПРОДАЖИ (ОПТ, РУБ.):</label>
                       <input
                         type="number"
+                        step="0.01"
+                        inputMode="decimal"
                         value={editPriceWholesale}
                         onChange={(e) => setEditPriceWholesale(e.target.value)}
                         className="w-full bg-[#1C1E26] border border-slate-800 p-2.5 rounded-xl text-indigo-300 font-mono font-bold font-semibold"

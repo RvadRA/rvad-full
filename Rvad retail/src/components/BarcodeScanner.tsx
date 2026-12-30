@@ -295,7 +295,7 @@ export default function BarcodeScanner({ onScanSuccess, onClose, placeholderText
     } finally {
       isTransitioningRef.current = false;
     }
-  }, [applyMirrorToVideoElement, checkTorchAvailability, onScanSuccess, cameras, startScanner, stopScanner]);
+  }, [applyMirrorToVideoElement, checkTorchAvailability, onScanSuccess, cameras, stopScanner]);
 
   const handleCameraChange = useCallback(async (cameraId: string) => {
     setSelectedCameraId(cameraId);

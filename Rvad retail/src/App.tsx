@@ -26,6 +26,7 @@ import {
 
 // Component imports
 import POS from './components/POS';
+import PriceChecker from './components/PriceChecker';
 import Inventory from './components/Inventory';
 import DebtTracker from './components/DebtTracker';
 import CRM from './components/CRM';
@@ -61,7 +62,8 @@ import {
   Clock,
   ChevronLeft,
   ChevronRight,
-  ShoppingBag
+  ShoppingBag,
+  Barcode
 } from 'lucide-react';
 
 const THEME_PRESETS: Record<string, { id: string, name: string, circleBg: string, circleBorder: string }> = {
@@ -2091,6 +2093,14 @@ function AppContent() {
             </div>
 
             <div className="grid grid-cols-1 gap-2 text-sm font-medium">
+              <button
+                onClick={() => { setActiveTab('price-checker'); setMobileMenuOpen(false); }}
+                className={`flex items-center p-4 rounded-2xl transition-all ${activeTab === 'price-checker' ? 'bg-indigo-600 text-white font-bold shadow-lg shadow-indigo-900/20' : 'bg-[#161920] border border-slate-800 text-slate-300 shadow-sm'}`}
+              >
+                <Barcode className="w-5 h-5 mr-3 shrink-0 text-emerald-400" />
+                <span>Узнать цену · Сканер</span>
+              </button>
+
               {/* PRIMARY MOBILE SECTIONS */}
               {(currentRole === UserRole.OWNER || currentRole === UserRole.ADMIN) && (
                 <button
@@ -2301,6 +2311,21 @@ function AppContent() {
           >
             <Smartphone className="w-4.5 h-4.5 shrink-0" />
             {!isSidebarCollapsed && <span>POS Касса</span>}
+          </button>
+
+          <button
+            onClick={() => setActiveTab('price-checker')}
+            className={`w-full flex items-center rounded-xl text-xs font-bold transition-all ${isSidebarCollapsed
+                ? 'justify-center p-2.5'
+                : 'gap-2.5 px-3 py-2.5'
+              } ${activeTab === 'price-checker'
+                ? 'bg-emerald-600 text-white shadow-lg shadow-emerald-900/45 font-black'
+                : 'text-slate-400 hover:bg-[#161920] hover:text-slate-200'
+              }`}
+            title="Узнать цену"
+          >
+            <Barcode className="w-4.5 h-4.5 shrink-0" />
+            {!isSidebarCollapsed && <span>Узнать цену</span>}
           </button>
 
           <button
@@ -2588,6 +2613,8 @@ function AppContent() {
               onAddTransaction={handleAddTransaction}
             />
           </div>
+
+          {activeTab === 'price-checker' && <PriceChecker products={products} />}
 
           {activeTab === 'orders' && (
             <Orders

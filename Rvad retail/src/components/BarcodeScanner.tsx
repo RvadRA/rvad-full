@@ -68,6 +68,10 @@ export default function BarcodeScanner({ onScanSuccess, onClose, placeholderText
   // Suppress repeats until the barcode has been absent briefly.
   const lastDetectedBarcodeRef = useRef<string | null>(null);
   const noMatchResetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const autoSwitchTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const lastDecodeAtRef = useRef(0);
+  const activeCameraIdRef = useRef('');
+  const cameraSwitchInProgressRef = useRef(false);
   const scannerId = 'barcode-scanner-video-container';
 
   useEffect(() => {
@@ -76,6 +80,7 @@ export default function BarcodeScanner({ onScanSuccess, onClose, placeholderText
       isMountedRef.current = false;
       if (noMatchResetTimerRef.current) clearTimeout(noMatchResetTimerRef.current);
       if (resultTimerRef.current) clearTimeout(resultTimerRef.current);
+      if (autoSwitchTimerRef.current) clearInterval(autoSwitchTimerRef.current);
     };
   }, []);
 
@@ -138,6 +143,10 @@ export default function BarcodeScanner({ onScanSuccess, onClose, placeholderText
 
   const stopScanner = useCallback(async () => {
     if (isTransitioningRef.current) return;
+    if (autoSwitchTimerRef.current) {
+      clearInterval(autoSwitchTimerRef.current);
+      autoSwitchTimerRef.current = null;
+    }
     if (html5QrRef.current?.isScanning) {
       isTransitioningRef.current = true;
       try {
@@ -171,6 +180,9 @@ export default function BarcodeScanner({ onScanSuccess, onClose, placeholderText
         setErrorMessage('');
         setIsScanningActive(true);
       }
+
+      activeCameraIdRef.current = cameraId;
+      lastDecodeAtRef.current = Date.now();
 
       // Detect front camera to know whether to apply mirror
       const cam = cameras.find(c => c.id === cameraId);
@@ -216,6 +228,8 @@ export default function BarcodeScanner({ onScanSuccess, onClose, placeholderText
         (decodedText) => {
           // html5-qrcode may report the same visible barcode on every frame.
           // Process it once, then re-arm after it has left the camera view.
+          // A successful decode confirms this lens can read the current label.
+          lastDecodeAtRef.current = Date.now();
           if (lastDetectedBarcodeRef.current === decodedText) return;
           lastDetectedBarcodeRef.current = decodedText;
           if (noMatchResetTimerRef.current) clearTimeout(noMatchResetTimerRef.current);
@@ -250,7 +264,24 @@ export default function BarcodeScanner({ onScanSuccess, onClose, placeholderText
       applyMirrorToVideoElement(front);
 
       if (isMountedRef.current) {
-        // Async check for torch availability
+        // No decode for 5.5 seconds? Try the next physical camera automatically.
+        if (autoSwitchTimerRef.current) clearInterval(autoSwitchTimerRef.current);
+        autoSwitchTimerRef.current = setInterval(async () => {
+          if (!isMountedRef.current || cameraSwitchInProgressRef.current || isTransitioningRef.current) return;
+          if (Date.now() - lastDecodeAtRef.current < 5500 || cameras.length < 2) return;
+          const currentIndex = cameras.findIndex(item => item.id === activeCameraIdRef.current);
+          const nextCamera = cameras[(currentIndex + 1 + cameras.length) % cameras.length];
+          if (!nextCamera || nextCamera.id === activeCameraIdRef.current) return;
+          cameraSwitchInProgressRef.current = true;
+          try {
+            setSelectedCameraId(nextCamera.id);
+            setScanResult({ success: false, message: `Не распознано — пробую объектив: ${nextCamera.label || 'следующая камера'}` });
+            await stopScanner();
+            await startScanner(nextCamera.id, cameras);
+          } finally {
+            cameraSwitchInProgressRef.current = false;
+          }
+        }, 1200);
         checkTorchAvailability();
       }
     } catch (err: any) {
@@ -262,7 +293,7 @@ export default function BarcodeScanner({ onScanSuccess, onClose, placeholderText
     } finally {
       isTransitioningRef.current = false;
     }
-  }, [applyMirrorToVideoElement, checkTorchAvailability, onScanSuccess]);
+  }, [applyMirrorToVideoElement, checkTorchAvailability, onScanSuccess, cameras, startScanner, stopScanner]);
 
   const handleCameraChange = useCallback(async (cameraId: string) => {
     setSelectedCameraId(cameraId);

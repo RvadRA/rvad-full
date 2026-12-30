@@ -268,8 +268,8 @@ export default function BarcodeScanner({ onScanSuccess, onClose, placeholderText
         if (autoSwitchTimerRef.current) clearInterval(autoSwitchTimerRef.current);
         autoSwitchTimerRef.current = setInterval(async () => {
           if (!isMountedRef.current || cameraSwitchInProgressRef.current || isTransitioningRef.current) return;
-          const rearCameras = cameras.filter(item => !isFrontCamera(item.label));
-          const switchableCameras = rearCameras.length > 1 ? rearCameras : cameras;
+          // Automatic lens cycling must never switch to a front/selfie camera.
+          const switchableCameras = cameras.filter(item => !isFrontCamera(item.label));
           if (Date.now() - lastDecodeAtRef.current < 5500 || switchableCameras.length < 2) return;
           const currentIndex = switchableCameras.findIndex(item => item.id === activeCameraIdRef.current);
           const nextCamera = switchableCameras[(currentIndex + 1 + switchableCameras.length) % switchableCameras.length];
